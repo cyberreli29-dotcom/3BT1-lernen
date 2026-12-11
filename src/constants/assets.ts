@@ -80,31 +80,6 @@ export const AVATAR_MOUTHS: AvatarPartOption[] = [
   { id: 'flat', label: 'Lächeln', src: '/assets/aistudio/Bust_smiling_with_teeth_1395f733_257ac822.jpg' },
 ];
 
-export interface StudioPortraitOption {
-  id: string;
-  label: string;
-  src: string;
-}
-
-export const STUDIO_PORTRAITS: StudioPortraitOption[] = [
-  { id: 'portrait_smile', label: 'Freundlich', src: '/assets/aistudio/Smiling_bust_cartoon_2D_frontal_86859bb4_6237f89d.jpg' },
-  { id: 'portrait_laugh', label: 'Lachen', src: '/assets/aistudio/Laughing_bust_2D_frontal_view_e630838a_d92fe5c8.jpg' },
-  { id: 'portrait_wink', label: 'Zwinkern', src: '/assets/aistudio/Bust_winking_one_eye_c24b580b_b0c69645.jpg' },
-  { id: 'portrait_starry', label: 'Sternenaugen', src: '/assets/aistudio/Bust_with_starry_excited_eyes_2f0cb0f1_61d0ca9f.jpg' },
-  { id: 'portrait_puppy', label: 'Glitzeraugen', src: '/assets/aistudio/Bust_with_puppy_eyes_a6893109_8ebc1ee4.jpg' },
-  { id: 'portrait_smirk', label: 'Grinsen', src: '/assets/aistudio/Bust_with_playful_smirk_2f10577b_e85f9a18.jpg' },
-  { id: 'portrait_tongue', label: 'Frech', src: '/assets/aistudio/Bust_sticking_out_tongue_f762d1cf_a61f19b3.jpg' },
-  { id: 'portrait_spiral', label: 'Hypno', src: '/assets/aistudio/Bust_with_spiral_eyes_8fb1765d_85079ab2.jpg' },
-  { id: 'portrait_leather', label: 'Lederjacke', src: '/assets/aistudio/Bust_wearing_leather_jacket_f1f61a03_22dcb01c.jpg' },
-  { id: 'portrait_blazer', label: 'Roter Blazer', src: '/assets/aistudio/Bust_wearing_red_blazer_0be9a9ba_5c557b6d.jpg' },
-  { id: 'portrait_denim', label: 'Jeansjacke', src: '/assets/aistudio/Cartoon_bust_wearing_denim_jacket_d8da6322_08beeda9.jpg' },
-  { id: 'portrait_afro', label: 'Afro', src: '/assets/aistudio/Bust_wearing_curly_afro_hairstyle_8e71dc8e_5860d3f9.jpg' },
-  { id: 'portrait_buns', label: 'Space Buns', src: '/assets/aistudio/Bust_wearing_space_buns_hairstyle_9cf69f14_eb14a813.jpg' },
-  { id: 'portrait_mohawk', label: 'Irokese', src: '/assets/aistudio/Bust_wearing_spiky_punk_mohawk_3cd64a12_9d4031ad.jpg' },
-  { id: 'portrait_wavy', label: 'Blonde Wellen', src: '/assets/aistudio/Bust_wearing_wavy_beach_hair_227acbc2_40c9f0d9.jpg' },
-  { id: 'portrait_ponytail', label: 'Pferdeschwanz', src: '/assets/aistudio/Bust_wearing_high_ponytail_hairs__6e1ab895_0fa66644.jpg' },
-];
-
 export const DEFAULT_AVATAR: AvatarConfig = {
   avatarMode: 'custom',
   avatarOutfit: 'white_tee',

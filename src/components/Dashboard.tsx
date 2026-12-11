@@ -8,13 +8,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CURATED_TESTS } from '../constants/tests';
 import { useAuth } from '../context/AuthContext';
 import {
   adminSetRole,
   adminUpdateUserProfile,
-  createClassTest,
   createDonation,
-  deleteClassTest,
   deleteDonation,
   fetchAllUsersForAdmin,
   fetchClassTests,
@@ -33,7 +32,6 @@ import type {
 } from '../types';
 import { AvatarCanvas } from './AvatarCanvas';
 import { BrandLogo } from './BrandLogo';
-import { CreateTestModal } from './CreateTestModal';
 import { DonateView } from './DonateView';
 import { InboxView } from './InboxView';
 import { MascotAvatar } from './MascotAvatar';
@@ -44,53 +42,6 @@ import { TourOverlay } from './TourOverlay';
 import { UsersAdminView } from './UsersAdminView';
 
 const DASH_TOUR_SEEN_PREFIX = '3bt1_tour_dash_seen_';
-
-const SAMPLE_3BT1_TESTS: {
-  title: string;
-  subject: SubjectId;
-  date: string;
-  desc: string;
-  summary: string;
-  tasks: string;
-  mindmap: string;
-}[] = [
-  {
-    title: 'Zellatmung & ATP-Synthese',
-    subject: 'biologie',
-    date: '19.01.2027',
-    desc: 'Glykolyse, Citratzyklus und Atmungskette im Überblick.',
-    summary:
-      '1. Glykolyse (Cytoplasma): Glucose (C6) wird zu 2 Pyruvat (C3) gespalten; Netto-Gewinn: 2 ATP + 2 NADH+H+.\n2. Oxidative Decarboxylierung & Citratzyklus (Mitochondrienmatrix): Pyruvat -> Acetyl-CoA; liefert NADH+H+, FADH2 und GTP/ATP.\n3. Atmungskette (innere Mitochondrienmembran): Protonengradient treibt die ATP-Synthase an (~30-32 ATP gesamt).',
-    tasks:
-      'Aufgabe 1: Benenne die drei Hauptabschnitte der Zellatmung und ihre genauen Reaktionsorte.\nAufgabe 2: Erkläre die Rolle von Sauerstoff als terminaler Elektronenakzeptor.\nAufgabe 3: Vergleiche die Energieausbeute von aerober Atmung und Milchsäuregärung.',
-    mindmap:
-      'Zellatmung\n├── Glykolyse (Cytoplasma) → 2 Pyruvat, 2 ATP\n├── Citratzyklus (Matrix) → CO₂, NADH, FADH₂\n└── Atmungskette (Cristae) → H⁺-Gradient → ATP-Synthase',
-  },
-  {
-    title: 'Funktionelle Gruppen & Isomerie',
-    subject: 'org_chemie',
-    date: '26.01.2027',
-    desc: 'Alkohole, Aldehyde, Ketone, Carbonsäuren und Ester sicher erkennen.',
-    summary:
-      'Hydroxylgruppe (-OH): Alkohole, polar, Wasserstoffbrücken.\nCarbonylgruppe (C=O): endständig = Aldehyd (-al), mittelständig = Keton (-on).\nCarboxygruppe (-COOH): schwache organische Säuren, reagieren mit Alkoholen zu Estern.',
-    tasks:
-      'Aufgabe 1: Zeichne Ethanol, Propanal und Aceton in Halbstrukturformel.\nAufgabe 2: Ordne nach steigender Siedetemperatur: Propan, Propan-1-ol, Propansäure.\nAufgabe 3: Formuliere die Veresterung von Essigsäure mit Ethanol.',
-    mindmap:
-      'Funktionelle Gruppen\n├── -OH → Alkohol (polar)\n├── -CHO → Aldehyd (reduzierend)\n├── >C=O → Keton\n└── -COOH → Carbonsäure → + Alkohol → Ester',
-  },
-  {
-    title: 'Aufbau des Nervensystems & Synapse',
-    subject: 'anatomie',
-    date: '02.02.2027',
-    desc: 'Neuron, Ruhepotential, Aktionspotential und chemische Erregungsübertragung.',
-    summary:
-      'Ruhepotential (~ -70 mV) entsteht durch Kalium-Leckströme und Na+/K+-ATPase.\nBei Überschreiten des Schwellenwerts (-50 mV) öffnen spannungsgesteuerte Na+-Kanäle (Depolarisation).\nAn der chemischen Synapse löst Ca2+-Einstrom die Vesikelfusion mit Neurotransmittern aus.',
-    tasks:
-      'Aufgabe 1: Beschrifte Dendrit, Soma, Axonhügel, Myelinscheide und Endknöpfchen.\nAufgabe 2: Erkläre, warum die Erregungsleitung in myelinisierten Axonen schneller ist.\nAufgabe 3: Unterscheide EPSP und IPSP.',
-    mindmap:
-      'Neuron & Synapse\n├── Ruhepotential (-70 mV)\n├── Aktionspotential (Alles-oder-Nichts)\n└── Synapse → Ca²⁺-Einstrom → Transmitter → Rezeptor',
-  },
-];
 
 export function Dashboard() {
   const { user, profile, isAdmin, logout, reloadProfile } = useAuth();
@@ -104,7 +55,6 @@ export function Dashboard() {
   const [usersLoading, setUsersLoading] = useState(false);
 
   const [selectedTest, setSelectedTest] = useState<TestItem | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tourActive, setTourActive] = useState(false);
@@ -112,10 +62,19 @@ export function Dashboard() {
   const loadTests = useCallback(async () => {
     setTestsLoading(true);
     try {
-      const items = await fetchClassTests();
-      setTests(items);
+      const remote = await fetchClassTests();
+      const seen = new Set(CURATED_TESTS.map((t) => t.id));
+      const merged = [
+        ...CURATED_TESTS,
+        ...remote.filter((t) => !seen.has(t.id)),
+      ];
+      setTests(merged);
     } catch {
-      setActionError('Tests konnten nicht geladen werden.');
+      if (CURATED_TESTS.length > 0) {
+        setTests(CURATED_TESTS);
+      } else {
+        setActionError('Tests konnten nicht geladen werden.');
+      }
     } finally {
       setTestsLoading(false);
     }
@@ -155,7 +114,7 @@ export function Dashboard() {
     }
   }, [loadTests, loadDonations, loadAdminUsers, isAdmin]);
 
-  // Auto-start dashboard tutorial on first login on this device
+  // Auto-start dashboard tutorial immediately on first login on this device
   useEffect(() => {
     if (!user || !profile) return;
     const params = new URLSearchParams(window.location.search);
@@ -164,11 +123,11 @@ export function Dashboard() {
     const seenKey = `${DASH_TOUR_SEEN_PREFIX}${user.uid}`;
     if (localStorage.getItem(seenKey) === '1') return;
 
-    const timer = window.setTimeout(() => {
+    const frame = window.requestAnimationFrame(() => {
       setTourActive(true);
-    }, 350);
+    });
 
-    return () => window.clearTimeout(timer);
+    return () => window.cancelAnimationFrame(frame);
   }, [user, profile]);
 
   useEffect(() => {
@@ -224,7 +183,7 @@ export function Dashboard() {
         view: 'profile',
         prefer: 'bottom',
         title: 'Dein Avatar & Profil',
-        text: 'Passe deinen Benutzernamen, dein Outfit, Haare, Augen, Mund oder ein Studio-Porträt an.',
+        text: 'Passe deinen Benutzernamen, dein Outfit, Haare, Augen und deinen Mund ganz nach deinem Geschmack an.',
       },
     ];
 
@@ -268,41 +227,6 @@ export function Dashboard() {
     setTourActive(false);
   };
 
-  const handleCreateTest = async (payload: {
-    title: string;
-    subject: SubjectId;
-    date: string;
-    desc: string;
-    summary: string;
-    tasks: string;
-    mindmap: string;
-  }) => {
-    setActionError(null);
-    await createClassTest(user.uid, payload);
-    await loadTests();
-  };
-
-  const handleSeedSampleTests = async () => {
-    setActionError(null);
-    try {
-      for (const sample of SAMPLE_3BT1_TESTS) {
-        await createClassTest(user.uid, sample);
-      }
-      await loadTests();
-    } catch {
-      setActionError('Beispiel-Tests konnten nicht geladen werden.');
-    }
-  };
-
-  const handleDeleteTest = async (testId: string) => {
-    setActionError(null);
-    try {
-      await deleteClassTest(testId);
-      setTests((prev) => prev.filter((t) => t.id !== testId));
-    } catch {
-      setActionError('Test konnte nicht gelöscht werden.');
-    }
-  };
 
   const handleSubmitDonation = async (payload: {
     subject: SubjectId;
@@ -522,11 +446,7 @@ export function Dashboard() {
           <TestsView
             tests={tests}
             loading={testsLoading}
-            isAdmin={isAdmin}
             onSelectTest={setSelectedTest}
-            onOpenCreate={() => setCreateOpen(true)}
-            onDeleteTest={handleDeleteTest}
-            onSeedSampleTests={handleSeedSampleTests}
           />
         )}
 
@@ -570,12 +490,6 @@ export function Dashboard() {
       <TestDetailModal
         test={selectedTest}
         onClose={() => setSelectedTest(null)}
-      />
-
-      <CreateTestModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreate={handleCreateTest}
       />
 
       {lightboxSrc && (

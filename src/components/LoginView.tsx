@@ -14,12 +14,17 @@ import { MascotAvatar } from './MascotAvatar';
 
 interface LoginViewProps {
   onStartTour: (mode: 'login' | 'register') => void;
+  onAuthModeChange?: (mode: 'login' | 'register' | 'reset' | 'admin') => void;
   onSkipTour?: () => void;
 }
 
 type AuthMode = 'login' | 'register' | 'reset' | 'admin';
 
-export function LoginView({ onStartTour, onSkipTour }: LoginViewProps) {
+export function LoginView({
+  onStartTour,
+  onAuthModeChange,
+  onSkipTour,
+}: LoginViewProps) {
   const { loginWithEmail, registerWithEmail, loginWithGoogle, sendResetEmail } =
     useAuth();
 
@@ -36,6 +41,7 @@ export function LoginView({ onStartTour, onSkipTour }: LoginViewProps) {
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
+    onAuthModeChange?.(nextMode);
     setErrorMsg(null);
     setSuccessMsg(null);
     if (nextMode === 'admin') {
@@ -138,7 +144,7 @@ export function LoginView({ onStartTour, onSkipTour }: LoginViewProps) {
 
       <div
         id="login-card"
-        className="w-full max-w-[430px] bg-white rounded-3xl p-7 sm:p-8 border border-[#d8e6df] shadow-lg"
+        className="w-full max-w-[430px] bg-white rounded-3xl p-7 sm:p-8 border border-[#d8e6df] shadow-lg animate-card-enter transition-all duration-300"
       >
         <div className="text-center mb-5">
           <div className="flex justify-center mb-1">
@@ -235,7 +241,7 @@ export function LoginView({ onStartTour, onSkipTour }: LoginViewProps) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        <form key={mode} onSubmit={handleSubmit} noValidate className="space-y-4 animate-tour-step">
           {mode === 'register' && (
             <div id="username-group">
               <label
@@ -339,7 +345,7 @@ export function LoginView({ onStartTour, onSkipTour }: LoginViewProps) {
             type="submit"
             id="login-submit-btn"
             disabled={submitting}
-            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white font-semibold text-sm sm:text-base cursor-pointer hover:opacity-95 disabled:opacity-60 transition-opacity"
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white font-semibold text-sm sm:text-base cursor-pointer hover:opacity-95 active:scale-[0.99] disabled:opacity-60 transition-all duration-200"
           >
             {submitting
               ? 'Bitte warten...'

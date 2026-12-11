@@ -4,13 +4,10 @@ import {
   AVATAR_HAIRS,
   AVATAR_MOUTHS,
   AVATAR_OUTFITS,
-  STUDIO_PORTRAITS,
 } from '../constants/assets';
 import type { AvatarConfig, PublicProfile } from '../types';
 import { BLUEPRINT_LIMITS, validateUsernameInput } from '../utils/validation';
-import {
-  AvatarCanvas,
-} from './AvatarCanvas';
+import { AvatarCanvas } from './AvatarCanvas';
 import { MascotAvatar } from './MascotAvatar';
 
 interface ProfileViewProps {
@@ -20,7 +17,7 @@ interface ProfileViewProps {
   onSaveProfile: (username: string, avatar: AvatarConfig) => Promise<void>;
 }
 
-type EditorTab = 'outfit' | 'hair' | 'eyes' | 'mouth' | 'portrait';
+type EditorTab = 'outfit' | 'hair' | 'eyes' | 'mouth';
 
 const CROP_CLASS_BY_CATEGORY: Record<'outfit' | 'hair' | 'eyes' | 'mouth', string> = {
   outfit: 'w-full h-full object-cover object-[50%_92%] scale-[1.35]',
@@ -37,16 +34,14 @@ export function ProfileView({
 }: ProfileViewProps) {
   const [username, setUsername] = useState(profile.username);
   const [draftAvatar, setDraftAvatar] = useState<AvatarConfig>({
-    avatarMode: profile.avatarMode,
+    avatarMode: 'custom',
     avatarOutfit: profile.avatarOutfit,
     avatarHair: profile.avatarHair,
     avatarEyes: profile.avatarEyes,
     avatarMouth: profile.avatarMouth,
     avatarPortraitId: profile.avatarPortraitId,
   });
-  const [activeTab, setActiveTab] = useState<EditorTab>(
-    profile.avatarMode === 'portrait' ? 'portrait' : 'outfit'
-  );
+  const [activeTab, setActiveTab] = useState<EditorTab>('outfit');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -54,7 +49,7 @@ export function ProfileView({
   useEffect(() => {
     setUsername(profile.username);
     setDraftAvatar({
-      avatarMode: profile.avatarMode,
+      avatarMode: 'custom',
       avatarOutfit: profile.avatarOutfit,
       avatarHair: profile.avatarHair,
       avatarEyes: profile.avatarEyes,
@@ -74,7 +69,7 @@ export function ProfileView({
 
     setSaving(true);
     try {
-      await onSaveProfile(username.trim(), draftAvatar);
+      await onSaveProfile(username.trim(), { ...draftAvatar, avatarMode: 'custom' });
       setSaveSuccess(true);
     } catch (err) {
       setErrorMsg(
@@ -155,7 +150,7 @@ export function ProfileView({
         <h2 className="text-2xl font-bold mb-1.5">Dein Account &amp; Avatar</h2>
         <p className="text-sm text-white/90 max-w-2xl">
           Wähle deinen Benutzernamen und stelle dir deinen Charakter mit Outfits,
-          Haaren, Augen und Mund zusammen oder wähle eines der Studio-Porträts!
+          Haaren, Augen und Mund individuell zusammen!
         </p>
       </div>
 
@@ -229,7 +224,6 @@ export function ProfileView({
                   { id: 'hair', label: 'Haare' },
                   { id: 'eyes', label: 'Augen' },
                   { id: 'mouth', label: 'Mund' },
-                  { id: 'portrait', label: 'Studio-Porträts' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -250,44 +244,7 @@ export function ProfileView({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {activeTab === 'portrait'
-                ? STUDIO_PORTRAITS.map((portrait) => {
-                    const selected =
-                      draftAvatar.avatarMode === 'portrait' &&
-                      draftAvatar.avatarPortraitId === portrait.id;
-                    return (
-                      <button
-                        key={portrait.id}
-                        type="button"
-                        onClick={() => {
-                          setSaveSuccess(false);
-                          setDraftAvatar((prev) => ({
-                            ...prev,
-                            avatarMode: 'portrait',
-                            avatarPortraitId: portrait.id,
-                          }));
-                        }}
-                        className={`border-2 rounded-2xl p-2 bg-white text-center cursor-pointer transition-all ${
-                          selected
-                            ? 'border-[#16a34a] bg-emerald-50/70 ring-2 ring-[#16a34a]/20'
-                            : 'border-[#d8e6df] hover:border-[#0d9488]'
-                        }`}
-                      >
-                        <div className="w-16 h-16 mx-auto mb-1.5 rounded-xl overflow-hidden bg-white">
-                          <img
-                            src={portrait.src}
-                            alt={portrait.label}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="text-xs font-bold text-[#0b2545] truncate">
-                          {portrait.label}
-                        </div>
-                      </button>
-                    );
-                  })
-                : renderModularOptions(activeTab)}
+              {renderModularOptions(activeTab)}
             </div>
           </div>
 

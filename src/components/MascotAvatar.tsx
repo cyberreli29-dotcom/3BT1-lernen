@@ -23,7 +23,7 @@ function createTransparentCutout(src: string): Promise<string> {
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const size = 340;
+        const size = 400;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -40,14 +40,14 @@ function createTransparentCutout(src: string): Promise<string> {
           const r = data[idx];
           const g = data[idx + 1];
           const b = data[idx + 2];
-          // Remove pure white outer canvas AND pale cool-blue floor shadow outside the dark outline
+          // Remove white outer canvas AND pale cool-blue floor shadow outside the dark #16354d outline
           const minC = Math.min(r, g, b);
           const maxC = Math.max(r, g, b);
           const avg = (r + g + b) / 3;
-          return avg >= 216 && minC >= 200 && maxC - minC <= 32;
+          return avg >= 198 && minC >= 180 && maxC - minC <= 46;
         };
 
-        const visited = new Uint8Array(size * size);
+        const cleared = new Uint8Array(size * size);
         const queue = new Int32Array(size * size);
         let head = 0;
         let tail = 0;
@@ -55,10 +55,10 @@ function createTransparentCutout(src: string): Promise<string> {
         const enqueue = (x: number, y: number) => {
           if (x < 0 || x >= size || y < 0 || y >= size) return;
           const pos = y * size + x;
-          if (visited[pos]) return;
+          if (cleared[pos]) return;
           const idx = pos * 4;
           if (!isExteriorBg(idx)) return;
-          visited[pos] = 1;
+          cleared[pos] = 1;
           queue[tail++] = pos;
         };
 
@@ -83,21 +83,67 @@ function createTransparentCutout(src: string): Promise<string> {
           if (y + 1 < size) enqueue(x, y + 1);
         }
 
-        // Soften 1px anti-aliased halo adjacent to removed background
+        // 2-pass exterior-only halo erosion (never enters the white lab coat interior)
+        for (let pass = 0; pass < 2; pass++) {
+          const toClear: number[] = [];
+          const avgMin = pass === 0 ? 118 : 148;
+          for (let y = 1; y < size - 1; y++) {
+            for (let x = 1; x < size - 1; x++) {
+              const pos = y * size + x;
+              if (cleared[pos]) continue;
+              const touchesCleared =
+                cleared[pos - 1] ||
+                cleared[pos + 1] ||
+                cleared[pos - size] ||
+                cleared[pos + size] ||
+                cleared[pos - size - 1] ||
+                cleared[pos - size + 1] ||
+                cleared[pos + size - 1] ||
+                cleared[pos + size + 1];
+              if (!touchesCleared) continue;
+
+              const idx = pos * 4;
+              const r = data[idx];
+              const g = data[idx + 1];
+              const b = data[idx + 2];
+              const maxC = Math.max(r, g, b);
+              const minC = Math.min(r, g, b);
+              const avg = (r + g + b) / 3;
+              if (avg >= avgMin && maxC - minC <= 48) {
+                toClear.push(pos);
+              }
+            }
+          }
+          for (const pos of toClear) {
+            cleared[pos] = 1;
+            data[pos * 4 + 3] = 0;
+          }
+        }
+
+        // Color-decontaminate remaining 1px outline edge so zero pale fringe appears on dark backdrops
         for (let y = 1; y < size - 1; y++) {
           for (let x = 1; x < size - 1; x++) {
             const pos = y * size + x;
-            if (visited[pos]) continue;
-            const idx = pos * 4;
+            if (cleared[pos]) continue;
             const touchesCleared =
-              visited[pos - 1] ||
-              visited[pos + 1] ||
-              visited[pos - size] ||
-              visited[pos + size];
+              cleared[pos - 1] ||
+              cleared[pos + 1] ||
+              cleared[pos - size] ||
+              cleared[pos + size];
             if (!touchesCleared) continue;
-            const avg = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-            if (avg > 195) {
-              data[idx + 3] = Math.round(data[idx + 3] * 0.35);
+
+            const idx = pos * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const avg = (r + g + b) / 3;
+            const spread = Math.max(r, g, b) - Math.min(r, g, b);
+            if (avg > 90 && spread <= 52) {
+              const t = Math.max(0, Math.min(1, (170 - avg) / 80));
+              data[idx] = 22;
+              data[idx + 1] = 53;
+              data[idx + 2] = 77;
+              data[idx + 3] = Math.round(data[idx + 3] * t * 0.8);
             }
           }
         }

@@ -31,11 +31,7 @@ function AppShell() {
 
     if (localStorage.getItem(LOGIN_TOUR_SEEN_KEY) === '1') return;
 
-    const timer = window.setTimeout(() => {
-      setLoginTourActive(true);
-    }, 350);
-
-    return () => window.clearTimeout(timer);
+    setLoginTourActive(true);
   }, [authReady, user]);
 
   const loginTourSteps: TourStep[] = useMemo(() => {
@@ -44,7 +40,7 @@ function AppShell() {
         target: null,
         mood: 'excited',
         title: 'Hey! Willkommen bei 3BT1!',
-        text: 'Ich zeige dir kurz die Anmeldung. Du kannst während ich erkläre schon alles direkt ausfüllen und anklicken!',
+        text: 'Ich begleite dich komplett durch die Anmeldung. Das Tutorial bleibt aktiv, bis du dich einloggst oder auf „Überspringen“ klickst.',
       },
       {
         target: '#login-role-tabs',
@@ -52,7 +48,7 @@ function AppShell() {
         prefer: 'top',
         mood: 'happy',
         title: 'Anmelden oder neu registrieren',
-        text: 'Wähle „Mit E-Mail anmelden“, wenn du schon ein Konto hast, oder „Registrieren“ für einen neuen Account.',
+        text: 'Wähle „Mit E-Mail anmelden“, wenn du schon ein Konto hast, oder „Registrieren“ für einen neuen Klassen-Account.',
       },
     ];
 
@@ -85,11 +81,19 @@ function AppShell() {
         text: 'Mindestens 6 Zeichen. Falls du es einmal vergisst, kannst du über „Passwort vergessen?“ einen Reset-Link anfordern.',
       },
       {
+        target: '#login-submit-btn',
+        sideAvoidTarget: '#login-card',
+        prefer: 'top',
+        mood: 'excited',
+        title: 'Anmelden oder mit Google starten',
+        text: 'Melde dich hier mit E-Mail oder direkt darunter mit Google an – danach startet automatisch deine Klassen-Tour!',
+      },
+      {
         target: '#mascot-login-btn',
         prefer: 'bottom',
         mood: 'shy',
-        title: 'Tutorial wiederholen?',
-        text: 'Du findest mich immer hier oben rechts – ein Klick und ich erkläre es nochmal!',
+        title: 'Immer für dich da!',
+        text: 'Wenn du Hilfe brauchst, findest du mich immer hier oben rechts. Klick auf „Von vorn ↺“ für eine weitere Runde oder auf „Überspringen“.',
       }
     );
 
@@ -124,11 +128,17 @@ function AppShell() {
             setLoginTourMode(mode);
             setLoginTourActive(true);
           }}
+          onAuthModeChange={(mode) => {
+            if (mode === 'login' || mode === 'register') {
+              setLoginTourMode(mode);
+            }
+          }}
           onSkipTour={closeLoginTour}
         />
         <TourOverlay
           steps={loginTourSteps}
           active={loginTourActive}
+          loopOnFinish
           onClose={closeLoginTour}
         />
       </>

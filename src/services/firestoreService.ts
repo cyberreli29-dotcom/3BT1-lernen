@@ -60,10 +60,6 @@ export async function ensureUserProfile(
   user: User,
   preferredUsername?: string
 ): Promise<PublicProfile> {
-  const isBootAdmin =
-    user.emailVerified &&
-    user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-
   const profileRef = doc(db, 'publicProfiles', user.uid);
   const privateRef = doc(db, 'userPrivate', user.uid);
 
@@ -106,8 +102,8 @@ export async function ensureUserProfile(
   const newProfile: PublicProfile = {
     uid: user.uid,
     username,
-    titleText: isBootAdmin ? 'Klassen-Boss' : '',
-    titleGlow: isBootAdmin ? 'glow-gold' : '',
+    titleText: '',
+    titleGlow: '',
     ...DEFAULT_AVATAR,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -165,46 +161,6 @@ export async function fetchClassTests(): Promise<TestItem[]> {
   }
 }
 
-export async function createClassTest(
-  authorUid: string,
-  input: {
-    title: string;
-    subject: SubjectId;
-    date: string;
-    desc: string;
-    summary: string;
-    tasks: string;
-    mindmap: string;
-  }
-): Promise<void> {
-  const path = 'tests';
-  try {
-    await addDoc(collection(db, path), {
-      title: input.title.trim().slice(0, BLUEPRINT_LIMITS.TEST_TITLE_MAX),
-      subject: input.subject,
-      date: input.date.trim().slice(0, BLUEPRINT_LIMITS.TEST_DATE_MAX),
-      desc: input.desc.trim().slice(0, BLUEPRINT_LIMITS.TEST_DESC_MAX),
-      summary: input.summary.slice(0, BLUEPRINT_LIMITS.TEST_CONTENT_MAX),
-      tasks: input.tasks.slice(0, BLUEPRINT_LIMITS.TEST_CONTENT_MAX),
-      mindmap: input.mindmap.slice(0, BLUEPRINT_LIMITS.TEST_CONTENT_MAX),
-      visibility: 'class',
-      authorUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function deleteClassTest(testId: string): Promise<void> {
-  const path = `tests/${testId}`;
-  try {
-    await deleteDoc(doc(db, 'tests', testId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
 
 export async function fetchDonations(
   uid: string,

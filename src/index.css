@@ -117,12 +117,66 @@
   50% { transform: translateY(-4px); }
 }
 
+@keyframes cardFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tourBubbleIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tourStepFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .animate-mascot-bounce {
-  animation: mascotBounce 2.2s ease-in-out infinite;
+  animation: mascotBounce 2.6s ease-in-out infinite;
+}
+
+.animate-card-enter {
+  animation: cardFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tour-bubble {
+  animation: tourBubbleIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tour-step {
+  animation: tourStepFade 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .glow-cyber, .glow-gold, .glow-holo, .glow-plasma, .glow-vip, .animate-mascot-bounce {
+  .glow-cyber,
+  .glow-gold,
+  .glow-holo,
+  .glow-plasma,
+  .glow-vip,
+  .animate-mascot-bounce,
+  .animate-card-enter,
+  .animate-tour-bubble,
+  .animate-tour-step {
     animation: none !important;
   }
 }
+

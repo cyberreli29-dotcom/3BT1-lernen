@@ -5,7 +5,6 @@ import {
   AVATAR_MOUTHS,
   AVATAR_OUTFITS,
   BASE_BUST_IMAGE,
-  STUDIO_PORTRAITS,
 } from '../constants/assets';
 import type { AvatarConfig } from '../types';
 
@@ -210,8 +209,6 @@ export function AvatarCanvas({
   );
 
   useEffect(() => {
-    if (avatar.avatarMode === 'portrait') return;
-
     const cached = composedCache.get(cacheKey);
     if (cached) {
       setComposedUrl(cached);
@@ -236,7 +233,6 @@ export function AvatarCanvas({
     };
   }, [
     avatar,
-    avatar.avatarMode,
     avatar.avatarOutfit,
     avatar.avatarHair,
     avatar.avatarEyes,
@@ -244,24 +240,6 @@ export function AvatarCanvas({
     cacheKey,
     fallbackSrc,
   ]);
-
-  if (avatar.avatarMode === 'portrait') {
-    const portrait =
-      STUDIO_PORTRAITS.find((p) => p.id === avatar.avatarPortraitId) ||
-      STUDIO_PORTRAITS[0];
-    return (
-      <div
-        className={`relative aspect-square bg-white overflow-hidden border border-slate-200 shrink-0 ${shapeClass} ${className}`}
-      >
-        <img
-          src={portrait.src}
-          alt={portrait.label}
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
-        />
-      </div>
-    );
-  }
 
   return (
     <div

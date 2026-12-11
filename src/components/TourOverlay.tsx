@@ -7,6 +7,7 @@ interface TourOverlayProps {
   active: boolean;
   onClose: () => void;
   onStepViewChange?: (step: TourStep) => void;
+  loopOnFinish?: boolean;
 }
 
 export function TourOverlay({
@@ -14,6 +15,7 @@ export function TourOverlay({
   active,
   onClose,
   onStepViewChange,
+  loopOnFinish = false,
 }: TourOverlayProps) {
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -23,6 +25,8 @@ export function TourOverlay({
     vh: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
 
+  const safeIndex = steps.length > 0 ? Math.min(index, steps.length - 1) : 0;
+
   useEffect(() => {
     if (!active) {
       setIndex(0);
@@ -30,20 +34,20 @@ export function TourOverlay({
       setAvoidRect(null);
       return;
     }
-    const step = steps[index];
+    const step = steps[safeIndex];
     if (step && onStepViewChange) {
       onStepViewChange(step);
     }
-  }, [active, index, steps, onStepViewChange]);
+  }, [active, safeIndex, steps, onStepViewChange]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || loopOnFinish) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, onClose]);
+  }, [active, loopOnFinish, onClose]);
 
   useEffect(() => {
     if (!active) return;
@@ -51,7 +55,7 @@ export function TourOverlay({
     const measure = () => {
       setViewport({ vw: window.innerWidth, vh: window.innerHeight });
 
-      const step = steps[index];
+      const step = steps[safeIndex];
       if (!step?.target) {
         setRect(null);
         setAvoidRect(null);
@@ -89,11 +93,11 @@ export function TourOverlay({
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [active, index, steps]);
+  }, [active, safeIndex, steps]);
 
   if (!active || steps.length === 0) return null;
 
-  const step = steps[index];
+  const step = steps[safeIndex];
   const { vw, vh } = viewport;
   const pad = 6;
 
@@ -103,7 +107,7 @@ export function TourOverlay({
   const sHeight = rect ? Math.round(rect.height + pad * 2) : 0;
 
   const bubbleWidth = Math.min(450, vw - 16);
-  const estHeight = 200;
+  const estHeight = 205;
   let bubbleLeft = Math.max(8, Math.round((vw - bubbleWidth) / 2));
   let bubbleTop = Math.max(12, Math.round(vh / 2 - estHeight / 2));
 
@@ -150,16 +154,18 @@ export function TourOverlay({
     }
   }
 
+  const isLastStep = safeIndex === steps.length - 1;
+
   return (
     <div className="fixed inset-0 z-[900] pointer-events-none">
       {!rect ? (
         <div
-          className="fixed inset-0 bg-[#0b2545]/75 pointer-events-auto"
-          onClick={onClose}
+          className="fixed inset-0 bg-[#0b2545]/75 transition-opacity duration-300 pointer-events-auto"
+          onClick={loopOnFinish ? undefined : onClose}
         />
       ) : (
         <div
-          className="fixed rounded-2xl pointer-events-none transition-all duration-200"
+          className="fixed rounded-2xl pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{
             top: sTop,
             left: sLeft,
@@ -172,7 +178,7 @@ export function TourOverlay({
       )}
 
       <div
-        className="fixed z-[920] flex items-end gap-2 sm:gap-3 pointer-events-auto transition-all duration-200"
+        className="fixed z-[920] flex items-end gap-2 sm:gap-3 pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] animate-tour-bubble"
         style={{
           width: bubbleWidth,
           left: bubbleLeft,
@@ -186,29 +192,31 @@ export function TourOverlay({
         </div>
 
         <div className="bg-white rounded-2xl p-4 shadow-2xl border-2 border-emerald-300 flex-1 min-w-0">
-          <span className="inline-block bg-emerald-100 text-emerald-900 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full uppercase mb-1.5">
-            Schritt {index + 1} von {steps.length}
-          </span>
-          <h4 className="font-bold text-[#0b2545] text-sm sm:text-base mb-1">
-            {step.title}
-          </h4>
-          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-3">
-            {step.text}
-          </p>
+          <div key={safeIndex} className="animate-tour-step">
+            <span className="inline-block bg-emerald-100 text-emerald-900 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full uppercase mb-1.5">
+              Schritt {safeIndex + 1} von {steps.length}
+            </span>
+            <h4 className="font-bold text-[#0b2545] text-sm sm:text-base mb-1">
+              {step.title}
+            </h4>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-3">
+              {step.text}
+            </p>
+          </div>
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <button
               type="button"
               onClick={onClose}
-              className="text-xs font-semibold text-slate-500 hover:text-[#0b2545] cursor-pointer"
+              className="text-xs font-semibold text-slate-500 hover:text-[#0b2545] transition-colors cursor-pointer"
             >
               Überspringen
             </button>
             <div className="flex gap-1.5">
-              {index > 0 && (
+              {safeIndex > 0 && (
                 <button
                   type="button"
                   onClick={() => setIndex((i) => Math.max(0, i - 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[#0b2545] text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#0b2545] text-xs font-bold transition-colors cursor-pointer"
                 >
                   ← Zurück
                 </button>
@@ -216,15 +224,17 @@ export function TourOverlay({
               <button
                 type="button"
                 onClick={() => {
-                  if (index + 1 < steps.length) {
+                  if (!isLastStep) {
                     setIndex((i) => i + 1);
+                  } else if (loopOnFinish) {
+                    setIndex(0);
                   } else {
                     onClose();
                   }
                 }}
-                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white text-xs font-bold cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white text-xs font-bold transition-transform duration-150 hover:opacity-95 active:scale-[0.98] cursor-pointer"
               >
-                {index === steps.length - 1 ? 'Fertig' : 'Weiter →'}
+                {isLastStep ? (loopOnFinish ? 'Von vorn ↺' : 'Fertig') : 'Weiter →'}
               </button>
             </div>
           </div>
@@ -233,3 +243,4 @@ export function TourOverlay({
     </div>
   );
 }
+
