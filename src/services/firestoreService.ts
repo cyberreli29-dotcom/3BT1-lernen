@@ -18,15 +18,24 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../constants/subjects';
 import { DEFAULT_AVATAR } from '../constants/assets';
 import type {
+  ActivityEventType,
+  ActivityLogItem,
   AdminUserEntry,
   AvatarConfig,
   DonationItem,
   GlowStyleId,
+  ModerationStatus,
   PublicProfile,
   SubjectId,
   TestItem,
+  UserPrivate,
+  UserSanctionInfo,
 } from '../types';
-import { BLUEPRINT_LIMITS, deriveDefaultUsername } from '../utils/validation';
+import {
+  BLUEPRINT_LIMITS,
+  deriveDefaultUsername,
+  evaluateUserSanction,
+} from '../utils/validation';
 
 function getMillis(ts: unknown): number {
   if (
@@ -59,7 +68,11 @@ export async function checkIsAdmin(user: User): Promise<boolean> {
 export async function ensureUserProfile(
   user: User,
   preferredUsername?: string
-): Promise<PublicProfile> {
+): Promise<{
+  profile: PublicProfile;
+  sanction: UserSanctionInfo;
+  isNewAccount: boolean;
+}> {
   const profileRef = doc(db, 'publicProfiles', user.uid);
   const privateRef = doc(db, 'userPrivate', user.uid);
 
@@ -73,26 +86,45 @@ export async function ensureUserProfile(
     handleFirestoreError(error, OperationType.GET, `publicProfiles/${user.uid}`);
   }
 
+  let sanction: UserSanctionInfo = {
+    status: 'active',
+    timeoutUntilMs: null,
+    reason: '',
+  };
+
   try {
     const privSnap = await getDoc(privateRef);
     if (!privSnap.exists()) {
       await setDoc(privateRef, {
         uid: user.uid,
-        email: (user.email || 'unknown@example.com').slice(0, BLUEPRINT_LIMITS.EMAIL_MAX),
+        email: (user.email || 'unknown@example.com').slice(
+          0,
+          BLUEPRINT_LIMITS.EMAIL_MAX
+        ),
         lastLoginAt: serverTimestamp(),
         lastActiveAt: serverTimestamp(),
         loginCount: 0,
         totalSeconds: 0,
+        moderationStatus: 'active',
+        timeoutUntilMs: 0,
+        moderationReason: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } else {
+      const privData = privSnap.data() as Partial<UserPrivate>;
+      sanction = evaluateUserSanction(
+        privData.moderationStatus,
+        privData.timeoutUntilMs ?? null,
+        privData.moderationReason
+      );
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `userPrivate/${user.uid}`);
   }
 
   if (existingProfile) {
-    return existingProfile;
+    return { profile: existingProfile, sanction, isNewAccount: false };
   }
 
   const username = (
@@ -115,7 +147,7 @@ export async function ensureUserProfile(
     handleFirestoreError(error, OperationType.CREATE, `publicProfiles/${user.uid}`);
   }
 
-  return newProfile;
+  return { profile: newProfile, sanction, isNewAccount: true };
 }
 
 export async function updateOwnProfile(
@@ -160,7 +192,6 @@ export async function fetchClassTests(): Promise<TestItem[]> {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
-
 
 export async function fetchDonations(
   uid: string,
@@ -225,7 +256,6 @@ export async function deleteDonation(donationId: string): Promise<void> {
 }
 
 export async function recordLoginSession(uid: string): Promise<void> {
-  const path = `userPrivate/${uid}`;
   try {
     await updateDoc(doc(db, 'userPrivate', uid), {
       lastLoginAt: serverTimestamp(),
@@ -255,6 +285,52 @@ export async function recordActiveDuration(
   }
 }
 
+export async function logActivity(input: {
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  eventType: ActivityEventType;
+  details: string;
+  targetUid?: string;
+}): Promise<void> {
+  try {
+    await addDoc(collection(db, 'activityLogs'), {
+      actorUid: input.actorUid.slice(0, BLUEPRINT_LIMITS.ID_MAX),
+      actorName: (input.actorName.trim() || 'Benutzer').slice(0, 64),
+      actorEmail: (input.actorEmail.trim() || '').slice(0, BLUEPRINT_LIMITS.EMAIL_MAX),
+      eventType: input.eventType,
+      details: (input.details.trim() || input.eventType).slice(
+        0,
+        BLUEPRINT_LIMITS.ACTIVITY_DETAILS_MAX
+      ),
+      targetUid: (input.targetUid || '').slice(0, BLUEPRINT_LIMITS.ID_MAX),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Aktivitätsprotokoll konnte nicht geschrieben werden:', err);
+  }
+}
+
+export async function fetchActivityLogs(): Promise<ActivityLogItem[]> {
+  const path = 'activityLogs';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => {
+      const data = d.data() as Omit<ActivityLogItem, 'id' | 'createdAtMs'>;
+      return {
+        id: d.id,
+        ...data,
+        createdAtMs: getMillis(data.createdAt),
+      };
+    });
+    items.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function fetchAllUsersForAdmin(): Promise<AdminUserEntry[]> {
   try {
     const [profilesSnap, privateSnap, adminsSnap] = await Promise.all([
@@ -271,6 +347,9 @@ export async function fetchAllUsersForAdmin(): Promise<AdminUserEntry[]> {
         lastActiveAtMs: number | null;
         loginCount: number;
         totalSeconds: number;
+        moderationStatus: ModerationStatus;
+        timeoutUntilMs: number | null;
+        moderationReason: string;
       }
     >();
     privateSnap.docs.forEach((d) => {
@@ -281,16 +360,27 @@ export async function fetchAllUsersForAdmin(): Promise<AdminUserEntry[]> {
         lastActiveAt?: unknown;
         loginCount?: number;
         totalSeconds?: number;
+        moderationStatus?: ModerationStatus;
+        timeoutUntilMs?: number;
+        moderationReason?: string;
       };
       if (data.uid) {
         const loginMs = getMillis(data.lastLoginAt);
         const activeMs = getMillis(data.lastActiveAt);
+        const evaluated = evaluateUserSanction(
+          data.moderationStatus,
+          data.timeoutUntilMs ?? null,
+          data.moderationReason
+        );
         privateByUid.set(data.uid, {
           email: data.email || '',
           lastLoginAtMs: loginMs > 0 ? loginMs : null,
           lastActiveAtMs: activeMs > 0 ? activeMs : null,
           loginCount: typeof data.loginCount === 'number' ? data.loginCount : 0,
           totalSeconds: typeof data.totalSeconds === 'number' ? data.totalSeconds : 0,
+          moderationStatus: evaluated.status,
+          timeoutUntilMs: evaluated.timeoutUntilMs,
+          moderationReason: evaluated.reason,
         });
       }
     });
@@ -313,6 +403,9 @@ export async function fetchAllUsersForAdmin(): Promise<AdminUserEntry[]> {
         lastActiveAtMs: priv?.lastActiveAtMs ?? null,
         loginCount: priv?.loginCount ?? 0,
         totalSeconds: priv?.totalSeconds ?? 0,
+        moderationStatus: priv?.moderationStatus ?? 'active',
+        timeoutUntilMs: priv?.timeoutUntilMs ?? null,
+        moderationReason: priv?.moderationReason ?? '',
       };
     });
 
@@ -370,3 +463,29 @@ export async function adminSetRole(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function adminModerateUser(
+  targetUid: string,
+  status: ModerationStatus,
+  timeoutMinutes: number | null,
+  reason: string
+): Promise<void> {
+  const timeoutUntilMs =
+    status === 'timeout' && timeoutMinutes && timeoutMinutes > 0
+      ? Date.now() + Math.round(timeoutMinutes * 60_000)
+      : 0;
+  const cleanReason = reason.trim().slice(0, BLUEPRINT_LIMITS.MODERATION_REASON_MAX);
+
+  const path = `userPrivate/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'userPrivate', targetUid), {
+      moderationStatus: status,
+      timeoutUntilMs,
+      moderationReason: cleanReason,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

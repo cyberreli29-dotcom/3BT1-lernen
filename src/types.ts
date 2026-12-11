@@ -50,6 +50,39 @@ export interface PublicProfile extends AvatarConfig {
   updatedAt?: unknown;
 }
 
+export type ModerationStatus = 'active' | 'timeout' | 'banned';
+
+export interface UserSanctionInfo {
+  status: ModerationStatus;
+  timeoutUntilMs: number | null;
+  reason: string;
+}
+
+export type ActivityEventType =
+  | 'login'
+  | 'google_login'
+  | 'register'
+  | 'logout'
+  | 'donation_created'
+  | 'profile_updated'
+  | 'admin_ban'
+  | 'admin_timeout'
+  | 'admin_unban'
+  | 'admin_role_change'
+  | 'admin_title_change';
+
+export interface ActivityLogItem {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  eventType: ActivityEventType;
+  details: string;
+  targetUid?: string;
+  createdAt?: unknown;
+  createdAtMs?: number;
+}
+
 export interface UserPrivate {
   uid: string;
   email: string;
@@ -59,6 +92,9 @@ export interface UserPrivate {
   lastActiveAt?: unknown;
   loginCount?: number;
   totalSeconds?: number;
+  moderationStatus?: ModerationStatus;
+  timeoutUntilMs?: number;
+  moderationReason?: string;
 }
 
 export interface AdminUserEntry {
@@ -69,6 +105,9 @@ export interface AdminUserEntry {
   lastActiveAtMs: number | null;
   loginCount: number;
   totalSeconds: number;
+  moderationStatus: ModerationStatus;
+  timeoutUntilMs: number | null;
+  moderationReason: string;
 }
 
 export interface TestItem {
@@ -107,3 +146,4 @@ export interface TourStep {
   text: string;
   view?: MainView;
 }
+

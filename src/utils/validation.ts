@@ -1,4 +1,4 @@
-import type { DonationItem, SubjectId, TestItem } from '../types';
+import type { DonationItem, ModerationStatus, SubjectId, TestItem, UserSanctionInfo } from '../types';
 import { SUBJECT_MAP } from '../constants/subjects';
 
 export const BLUEPRINT_LIMITS = {
@@ -15,6 +15,8 @@ export const BLUEPRINT_LIMITS = {
   DONATION_SENDER_MAX: 64,
   DONATION_MAX_IMAGES: 4,
   DONATION_IMAGE_MAX_CHARS: 250000,
+  MODERATION_REASON_MAX: 200,
+  ACTIVITY_DETAILS_MAX: 240,
 } as const;
 
 export function isValidDocId(id: string): boolean {
@@ -211,3 +213,40 @@ export function formatRelativeActivity(
   }).format(new Date(lastActiveMs));
   return { label: dateStr, isOnline: false };
 }
+
+export function evaluateUserSanction(
+  status: ModerationStatus | undefined,
+  timeoutUntilMs: number | null | undefined,
+  reason: string | undefined,
+  nowMs: number = Date.now()
+): UserSanctionInfo {
+  const cleanReason = (reason || '').trim();
+  if (status === 'banned') {
+    return { status: 'banned', timeoutUntilMs: null, reason: cleanReason };
+  }
+  if (
+    status === 'timeout' &&
+    typeof timeoutUntilMs === 'number' &&
+    Number.isFinite(timeoutUntilMs) &&
+    timeoutUntilMs > nowMs
+  ) {
+    return { status: 'timeout', timeoutUntilMs, reason: cleanReason };
+  }
+  return { status: 'active', timeoutUntilMs: null, reason: '' };
+}
+
+export function formatTimeoutRemaining(
+  untilMs: number,
+  nowMs: number = Date.now()
+): string {
+  const diffSec = Math.max(0, Math.ceil((untilMs - nowMs) / 1000));
+  if (diffSec <= 0) return 'Abgelaufen';
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  if (days > 0) return `${days} T. ${hours} Std.`;
+  if (hours > 0) return `${hours} Std. ${mins} Min.`;
+  if (mins > 0) return `${mins} Min.`;
+  return `${diffSec} Sek.`;
+}
+

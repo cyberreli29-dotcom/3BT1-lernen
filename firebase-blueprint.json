@@ -113,6 +113,19 @@
           "minimum": 0,
           "maximum": 100000000
         },
+        "moderationStatus": {
+          "type": "string",
+          "enum": ["active", "timeout", "banned"]
+        },
+        "timeoutUntilMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "moderationReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -296,6 +309,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log entry capturing logins, registrations, submissions, profile updates, and admin moderation actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "login",
+            "google_login",
+            "register",
+            "logout",
+            "donation_created",
+            "profile_updated",
+            "admin_ban",
+            "admin_timeout",
+            "admin_unban",
+            "admin_role_change",
+            "admin_title_change"
+          ]
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "actorUid",
+        "actorName",
+        "actorEmail",
+        "eventType",
+        "details",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -305,7 +379,7 @@
     },
     "/userPrivate/{userId}": {
       "schema": { "$ref": "#/entities/UserPrivate" },
-      "description": "Isolated PII documents storing user email addresses."
+      "description": "Isolated PII, session stats, and moderation state for users."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
@@ -318,6 +392,10 @@
     "/donations/{donationId}": {
       "schema": { "$ref": "#/entities/Donation" },
       "description": "Student note photo donations submitted to admins."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable user and moderation activity log visible only to admins."
     }
   }
 }

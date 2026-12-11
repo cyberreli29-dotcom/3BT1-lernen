@@ -11,12 +11,14 @@ import { LoginView } from './components/LoginView';
 import { MascotAvatar } from './components/MascotAvatar';
 import { TourOverlay } from './components/TourOverlay';
 import { VerifyEmailView } from './components/VerifyEmailView';
+import { formatTimeoutRemaining } from './utils/validation';
 import type { TourStep } from './types';
 
 const LOGIN_TOUR_SEEN_KEY = '3bt1_tour_login_seen';
 
 function AppShell() {
-  const { authReady, user, isVerified, profile } = useAuth();
+  const { authReady, user, isVerified, isAdmin, profile, sanction, logout } =
+    useAuth();
   const [loginTourActive, setLoginTourActive] = useState(false);
   const [loginTourMode, setLoginTourMode] = useState<'login' | 'register'>('login');
 
@@ -159,6 +161,47 @@ function AppShell() {
           <p className="text-sm font-semibold text-[#0b2545]">
             Dein Klassenprofil wird vorbereitet...
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdmin && sanction.status !== 'active') {
+    const isBan = sanction.status === 'banned';
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white rounded-3xl p-7 border border-red-200 shadow-lg text-center animate-card-enter">
+          <div className="w-20 h-20 mx-auto mb-3">
+            <MascotAvatar mood={isBan ? 'angry' : 'worried'} className="w-20 h-20 mx-auto" />
+          </div>
+          <span className="inline-block px-3 py-1 rounded-full bg-red-100 text-red-800 text-xs font-extrabold uppercase mb-2">
+            {isBan ? 'Account dauerhaft gesperrt' : 'Vorübergehender Timeout'}
+          </span>
+          <h2 className="text-xl font-bold text-[#0b2545] mb-2">
+            {isBan
+              ? 'Dein Zugang wurde gesperrt'
+              : 'Dein Zugang ist pausiert'}
+          </h2>
+          {!isBan && sanction.timeoutUntilMs && (
+            <p className="text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 mb-3">
+              Verbleibende Zeit: {formatTimeoutRemaining(sanction.timeoutUntilMs)}
+            </p>
+          )}
+          {sanction.reason && (
+            <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 mb-4">
+              <strong className="text-[#0b2545]">Begründung:</strong> {sanction.reason}
+            </p>
+          )}
+          <p className="text-xs text-slate-500 mb-5">
+            Wende dich bei Fragen direkt an deinen Klassen-Admin.
+          </p>
+          <button
+            type="button"
+            onClick={logout}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#0b2545] text-white text-sm font-semibold cursor-pointer hover:opacity-95"
+          >
+            Abmelden
+          </button>
         </div>
       </div>
     );

@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   BLUEPRINT_LIMITS,
   deriveDefaultUsername,
+  evaluateUserSanction,
   filterDonationsBySubject,
   filterTestsBySubject,
   formatDurationGerman,
   formatRelativeActivity,
+  formatTimeoutRemaining,
   isValidDocId,
   mapFirebaseAuthError,
   validateDonationInput,
@@ -195,3 +197,41 @@ test('formatDurationGerman and formatRelativeActivity format user stats properly
     isOnline: false,
   });
 });
+
+test('evaluateUserSanction handles active, expired timeout, active timeout, and banned', () => {
+  const now = 1_700_000_000_000;
+  assert.deepEqual(evaluateUserSanction(undefined, null, '', now), {
+    status: 'active',
+    timeoutUntilMs: null,
+    reason: '',
+  });
+  assert.deepEqual(
+    evaluateUserSanction('timeout', now - 1000, 'Spam', now),
+    {
+      status: 'active',
+      timeoutUntilMs: null,
+      reason: '',
+    }
+  );
+  assert.deepEqual(
+    evaluateUserSanction('timeout', now + 3_600_000, 'Bitte sachlich bleiben', now),
+    {
+      status: 'timeout',
+      timeoutUntilMs: now + 3_600_000,
+      reason: 'Bitte sachlich bleiben',
+    }
+  );
+  assert.deepEqual(
+    evaluateUserSanction('banned', null, 'Verstoß', now),
+    {
+      status: 'banned',
+      timeoutUntilMs: null,
+      reason: 'Verstoß',
+    }
+  );
+
+  assert.equal(formatTimeoutRemaining(now + 90 * 60_000, now), '1 Std. 30 Min.');
+  assert.equal(formatTimeoutRemaining(now + 2 * 86_400_000, now), '2 T. 0 Std.');
+  assert.equal(formatTimeoutRemaining(now - 500, now), 'Abgelaufen');
+});
+

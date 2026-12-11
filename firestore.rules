@@ -40,6 +40,21 @@ service cloud.firestore {
         || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isSanctionClear(priv) {
+      return !('moderationStatus' in priv)
+        || priv.moderationStatus == 'active'
+        || (
+          priv.moderationStatus == 'timeout'
+          && (!('timeoutUntilMs' in priv) || priv.timeoutUntilMs <= request.time.toMillis())
+        );
+    }
+
+    function isNotSanctioned() {
+      return isAdmin()
+        || !exists(/databases/$(database)/documents/userPrivate/$(request.auth.uid))
+        || isSanctionClear(get(/databases/$(database)/documents/userPrivate/$(request.auth.uid)).data);
+    }
+
     function isValidSubject(subject) {
       return subject in [
         'anatomie',
@@ -58,6 +73,32 @@ service cloud.firestore {
 
     function isValidGlow(glow) {
       return glow in ['', 'glow-cyber', 'glow-gold', 'glow-holo', 'glow-plasma', 'glow-vip'];
+    }
+
+    function isValidActivityEvent(ev) {
+      return ev in [
+        'login',
+        'google_login',
+        'register',
+        'logout',
+        'donation_created',
+        'profile_updated',
+        'admin_ban',
+        'admin_timeout',
+        'admin_unban',
+        'admin_role_change',
+        'admin_title_change'
+      ];
+    }
+
+    function isAdminOnlyActivityEvent(ev) {
+      return ev in [
+        'admin_ban',
+        'admin_timeout',
+        'admin_unban',
+        'admin_role_change',
+        'admin_title_change'
+      ];
     }
 
     // 3. Entity Validation Blueprints
@@ -91,7 +132,9 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'uid', 'email', 'lastLoginAt', 'lastActiveAt',
-          'loginCount', 'totalSeconds', 'createdAt', 'updatedAt'
+          'loginCount', 'totalSeconds',
+          'moderationStatus', 'timeoutUntilMs', 'moderationReason',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == userId
@@ -100,6 +143,9 @@ service cloud.firestore {
         && (!('lastActiveAt' in data) || data.lastActiveAt is timestamp)
         && (!('loginCount' in data) || (data.loginCount is int && data.loginCount >= 0 && data.loginCount <= 1000000))
         && (!('totalSeconds' in data) || (data.totalSeconds is int && data.totalSeconds >= 0 && data.totalSeconds <= 100000000))
+        && (!('moderationStatus' in data) || data.moderationStatus in ['active', 'timeout', 'banned'])
+        && (!('timeoutUntilMs' in data) || (data.timeoutUntilMs is int && data.timeoutUntilMs >= 0))
+        && (!('moderationReason' in data) || (data.moderationReason is string && data.moderationReason.size() <= 200))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -160,6 +206,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'actorEmail', 'eventType', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorName', 'actorEmail', 'eventType', 'details', 'targetUid', 'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 64
+        && data.actorEmail is string && data.actorEmail.size() <= 254
+        && data.eventType is string && isValidActivityEvent(data.eventType)
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 240
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -192,6 +254,7 @@ service cloud.firestore {
           )
           || (
             isOwner(userId)
+            && isNotSanctioned()
             && incoming().titleText == existing().titleText
             && incoming().titleGlow == existing().titleGlow
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -212,19 +275,33 @@ service cloud.firestore {
         && isValidUserPrivate(incoming(), userId)
         && isOwner(userId)
         && incoming().uid == request.auth.uid
+        && (!('moderationStatus' in incoming()) || incoming().moderationStatus == 'active')
+        && (!('timeoutUntilMs' in incoming()) || incoming().timeoutUntilMs == 0)
+        && (!('moderationReason' in incoming()) || incoming().moderationReason == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(userId)
         && isValidUserPrivate(incoming(), userId)
-        && (isOwner(userId) || isAdmin())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'email', 'lastLoginAt', 'lastActiveAt',
-          'loginCount', 'totalSeconds', 'updatedAt'
-        ]);
+        && (
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'lastLoginAt', 'lastActiveAt',
+              'loginCount', 'totalSeconds', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && userId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'moderationStatus', 'timeoutUntilMs', 'moderationReason', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -275,6 +352,7 @@ service cloud.firestore {
       allow create: if isValidId(donationId)
         && isValidDonation(incoming())
         && isVerifiedUser()
+        && isNotSanctioned()
         && incoming().senderUid == request.auth.uid
         && incoming().status == 'open'
         && incoming().createdAt == request.time
@@ -289,7 +367,25 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
 
       allow delete: if isValidId(donationId)
-        && (isAdmin() || (isVerifiedUser() && existing().senderUid == request.auth.uid && existing().status == 'open'));
+        && (isAdmin() || (isVerifiedUser() && isNotSanctioned() && existing().senderUid == request.auth.uid && existing().status == 'open'));
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming())
+        && isVerifiedUser()
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || !isAdminOnlyActivityEvent(incoming().eventType)
+        );
+
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
     }
   }
 }

@@ -11,21 +11,26 @@ import {
 import { CURATED_TESTS } from '../constants/tests';
 import { useAuth } from '../context/AuthContext';
 import {
+  adminModerateUser,
   adminSetRole,
   adminUpdateUserProfile,
   createDonation,
   deleteDonation,
+  fetchActivityLogs,
   fetchAllUsersForAdmin,
   fetchClassTests,
   fetchDonations,
+  logActivity,
   updateOwnProfile,
 } from '../services/firestoreService';
 import type {
+  ActivityLogItem,
   AdminUserEntry,
   AvatarConfig,
   DonationItem,
   GlowStyleId,
   MainView,
+  ModerationStatus,
   SubjectId,
   TestItem,
   TourStep,
@@ -53,6 +58,8 @@ export function Dashboard() {
   const [donationsLoading, setDonationsLoading] = useState(true);
   const [adminUsers, setAdminUsers] = useState<AdminUserEntry[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
 
   const [selectedTest, setSelectedTest] = useState<TestItem | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -96,13 +103,19 @@ export function Dashboard() {
   const loadAdminUsers = useCallback(async () => {
     if (!isAdmin) return;
     setUsersLoading(true);
+    setLogsLoading(true);
     try {
-      const list = await fetchAllUsersForAdmin();
+      const [list, logs] = await Promise.all([
+        fetchAllUsersForAdmin(),
+        fetchActivityLogs(),
+      ]);
       setAdminUsers(list);
+      setActivityLogs(logs);
     } catch {
-      setActionError('Klassen-Accounts konnten nicht geladen werden.');
+      setActionError('Klassen-Accounts & Aktivitäten konnten nicht geladen werden.');
     } finally {
       setUsersLoading(false);
+      setLogsLoading(false);
     }
   }, [isAdmin]);
 
@@ -235,6 +248,13 @@ export function Dashboard() {
   }) => {
     setActionError(null);
     await createDonation(user.uid, profile.username, payload);
+    void logActivity({
+      actorUid: user.uid,
+      actorName: profile.username,
+      actorEmail: user.email || '',
+      eventType: 'donation_created',
+      details: `Mitschrift in ${payload.subject} eingereicht (${payload.images.length} Bild/er)`,
+    });
     await loadDonations();
   };
 
@@ -254,6 +274,13 @@ export function Dashboard() {
   ) => {
     setActionError(null);
     await updateOwnProfile(user.uid, newUsername, avatar);
+    void logActivity({
+      actorUid: user.uid,
+      actorName: newUsername.trim() || profile.username,
+      actorEmail: user.email || '',
+      eventType: 'profile_updated',
+      details: 'Profil & Avatar aktualisiert',
+    });
     await reloadProfile();
     if (isAdmin) {
       await loadAdminUsers();
@@ -270,9 +297,53 @@ export function Dashboard() {
     setActionError(null);
     await adminUpdateUserProfile(targetUid, username, titleText, titleGlow);
     await adminSetRole(targetUid, makeAdmin, user.uid);
+    void logActivity({
+      actorUid: user.uid,
+      actorName: profile.username,
+      actorEmail: user.email || '',
+      eventType: titleText.trim() ? 'admin_title_change' : 'admin_role_change',
+      details: `Profil/Rolle für ${username.trim() || targetUid} aktualisiert${
+        titleText.trim() ? ` (Titel: „${titleText.trim()}“)` : ''
+      }`,
+      targetUid,
+    });
     if (targetUid === user.uid) {
       await reloadProfile();
     }
+    await loadAdminUsers();
+  };
+
+  const handleAdminModerateUser = async (
+    targetUid: string,
+    targetName: string,
+    status: ModerationStatus,
+    timeoutMinutes: number | null,
+    reason: string
+  ) => {
+    setActionError(null);
+    await adminModerateUser(targetUid, status, timeoutMinutes, reason);
+    const eventType =
+      status === 'banned'
+        ? 'admin_ban'
+        : status === 'timeout'
+        ? 'admin_timeout'
+        : 'admin_unban';
+    const actionLabel =
+      status === 'banned'
+        ? `Benutzer ${targetName} dauerhaft gebannt`
+        : status === 'timeout'
+        ? `Timeout (${timeoutMinutes} Min.) für ${targetName} gesetzt`
+        : `Sperre/Timeout für ${targetName} aufgehoben`;
+    void logActivity({
+      actorUid: user.uid,
+      actorName: profile.username,
+      actorEmail: user.email || '',
+      eventType,
+      details: reason.trim()
+        ? `${actionLabel} – Grund: ${reason.trim()}`
+        : actionLabel,
+      targetUid,
+    });
     await loadAdminUsers();
   };
 
@@ -481,8 +552,12 @@ export function Dashboard() {
           <UsersAdminView
             users={adminUsers}
             loading={usersLoading}
+            activityLogs={activityLogs}
+            logsLoading={logsLoading}
             currentUid={user.uid}
+            onRefresh={loadAdminUsers}
             onSaveUser={handleAdminSaveUser}
+            onModerateUser={handleAdminModerateUser}
           />
         )}
       </main>
