@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const activeStartRef = useRef<number | null>(null);
   const activeUidRef = useRef<string | null>(null);
   const profileRef = useRef<PublicProfile | null>(null);
+  const registeringRef = useRef(false);
 
   useEffect(() => {
     profileRef.current = profile;
@@ -125,6 +126,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (registeringRef.current) {
+        return;
+      }
       setUser(firebaseUser);
       if (firebaseUser && firebaseUser.emailVerified) {
         activeUidRef.current = firebaseUser.uid;
@@ -180,12 +184,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const registerWithEmail = useCallback(
     async (email: string, password: string, username: string) => {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      const cleanName = username.trim();
-      if (cleanName) {
-        await updateProfile(cred.user, { displayName: cleanName });
+      registeringRef.current = true;
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanName = username.trim();
+        if (cleanName) {
+          await updateProfile(cred.user, { displayName: cleanName });
+        }
+        await sendEmailVerification(cred.user);
+        await signOut(auth);
+      } finally {
+        registeringRef.current = false;
+        setUser(auth.currentUser);
       }
-      await sendEmailVerification(cred.user);
     },
     []
   );

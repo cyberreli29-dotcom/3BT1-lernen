@@ -1,13 +1,13 @@
 import type { AvatarConfig, MascotMood } from '../types';
 
 export const MASCOT_IMAGES: Record<MascotMood, string> = {
-  happy: '/assets/aistudio/Creating_cartoon_biotechnology_m__f3876525_2K_e5350c95.jpg',
-  excited: '/assets/aistudio/Modifying_body_expression_for_co__de9f00a0_2K_b6a13144.jpg',
-  worried: '/assets/aistudio/Adjust_body_expression_incongruity_9f86c3ab_2K_08b99319.jpg',
-  thinking: '/assets/aistudio/mach_ihn_so_nachdenklich_e2679966_2K_eca13740.jpg',
-  neutral: '/assets/aistudio/Neutralize_body_expression_a45e1a4f_2K_dda0d4cf.jpg',
-  angry: '/assets/aistudio/make_him_angrz_d7aa9226_2K_58564b92.jpg',
-  shy: '/assets/aistudio/Modifying_body_expression_for_mi__fec52ae9_2K_93dc017a.jpg',
+  happy: '/assets/mascot/happy.png',
+  excited: '/assets/mascot/excited.png',
+  worried: '/assets/mascot/worried.png',
+  thinking: '/assets/mascot/thinking.png',
+  neutral: '/assets/mascot/neutral.png',
+  angry: '/assets/mascot/angry.png',
+  shy: '/assets/mascot/shy.png',
 };
 
 export const BASE_BUST_IMAGE =

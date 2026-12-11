@@ -8,6 +8,9 @@ interface TourOverlayProps {
   onClose: () => void;
   onStepViewChange?: (step: TourStep) => void;
   loopOnFinish?: boolean;
+  finishLabel?: string;
+  onFinishAction?: () => void;
+  jumpToStep?: { index: number; key: number } | null;
 }
 
 export function TourOverlay({
@@ -16,6 +19,9 @@ export function TourOverlay({
   onClose,
   onStepViewChange,
   loopOnFinish = false,
+  finishLabel,
+  onFinishAction,
+  jumpToStep,
 }: TourOverlayProps) {
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -39,6 +45,12 @@ export function TourOverlay({
       onStepViewChange(step);
     }
   }, [active, safeIndex, steps, onStepViewChange]);
+
+  useEffect(() => {
+    if (active && jumpToStep) {
+      setIndex(jumpToStep.index);
+    }
+  }, [active, jumpToStep]);
 
   useEffect(() => {
     if (!active || loopOnFinish) return;
@@ -85,11 +97,15 @@ export function TourOverlay({
     };
 
     measure();
-    const timer = window.setTimeout(measure, 120);
+    const t1 = window.setTimeout(measure, 120);
+    const t2 = window.setTimeout(measure, 320);
+    const t3 = window.setTimeout(measure, 520);
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
@@ -226,6 +242,8 @@ export function TourOverlay({
                 onClick={() => {
                   if (!isLastStep) {
                     setIndex((i) => i + 1);
+                  } else if (onFinishAction) {
+                    onFinishAction();
                   } else if (loopOnFinish) {
                     setIndex(0);
                   } else {
@@ -234,7 +252,9 @@ export function TourOverlay({
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white text-xs font-bold transition-transform duration-150 hover:opacity-95 active:scale-[0.98] cursor-pointer"
               >
-                {isLastStep ? (loopOnFinish ? 'Von vorn ↺' : 'Fertig') : 'Weiter →'}
+                {isLastStep
+                  ? finishLabel || (loopOnFinish ? 'Von vorn ↺' : 'Fertig')
+                  : 'Weiter →'}
               </button>
             </div>
           </div>

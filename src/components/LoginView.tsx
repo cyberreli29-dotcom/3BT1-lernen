@@ -12,23 +12,26 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { MascotAvatar } from './MascotAvatar';
 
+export type AuthMode = 'login' | 'register' | 'reset' | 'admin';
+
 interface LoginViewProps {
+  mode: AuthMode;
+  onModeChange: (mode: AuthMode) => void;
   onStartTour: (mode: 'login' | 'register') => void;
-  onAuthModeChange?: (mode: 'login' | 'register' | 'reset' | 'admin') => void;
   onSkipTour?: () => void;
+  onRegisterSuccess?: () => void;
 }
 
-type AuthMode = 'login' | 'register' | 'reset' | 'admin';
-
 export function LoginView({
+  mode,
+  onModeChange,
   onStartTour,
-  onAuthModeChange,
   onSkipTour,
+  onRegisterSuccess,
 }: LoginViewProps) {
   const { loginWithEmail, registerWithEmail, loginWithGoogle, sendResetEmail } =
     useAuth();
 
-  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [adminEmail, setAdminEmail] = useState(BOOTSTRAPPED_ADMIN_EMAIL);
@@ -40,8 +43,7 @@ export function LoginView({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const switchMode = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    onAuthModeChange?.(nextMode);
+    onModeChange(nextMode);
     setErrorMsg(null);
     setSuccessMsg(null);
     if (nextMode === 'admin') {
@@ -103,6 +105,13 @@ export function LoginView({
     try {
       if (mode === 'register') {
         await registerWithEmail(targetEmail, password, username);
+        setPassword('');
+        onModeChange('login');
+        setErrorMsg(null);
+        setSuccessMsg(
+          'Account erstellt! Bestätige kurz den Link in deinem E-Mail-Postfach und melde dich danach hier an.'
+        );
+        onRegisterSuccess?.();
       } else {
         await loginWithEmail(targetEmail, password);
       }

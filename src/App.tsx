@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Dashboard } from './components/Dashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LoginView } from './components/LoginView';
+import { LoginView, type AuthMode } from './components/LoginView';
 import { MascotAvatar } from './components/MascotAvatar';
 import { TourOverlay } from './components/TourOverlay';
 import { VerifyEmailView } from './components/VerifyEmailView';
@@ -20,7 +20,12 @@ function AppShell() {
   const { authReady, user, isVerified, isAdmin, profile, sanction, logout } =
     useAuth();
   const [loginTourActive, setLoginTourActive] = useState(false);
-  const [loginTourMode, setLoginTourMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [tourJump, setTourJump] = useState<{ index: number; key: number } | null>(
+    null
+  );
+  const loginTourMode: 'login' | 'register' =
+    authMode === 'register' ? 'register' : 'login';
 
   useEffect(() => {
     if (!authReady || user) {
@@ -42,7 +47,7 @@ function AppShell() {
         target: null,
         mood: 'excited',
         title: 'Hey! Willkommen bei 3BT1!',
-        text: 'Ich begleite dich komplett durch die Anmeldung. Das Tutorial bleibt aktiv, bis du dich einloggst oder auf „Überspringen“ klickst.',
+        text: 'Ich begleite dich komplett durch Registrierung und Anmeldung. Das Tutorial bleibt aktiv, bis du eingeloggt bist oder auf „Überspringen“ klickst.',
       },
       {
         target: '#login-role-tabs',
@@ -55,14 +60,41 @@ function AppShell() {
     ];
 
     if (loginTourMode === 'register') {
-      steps.push({
-        target: '#username-group',
-        sideAvoidTarget: '#login-card',
-        prefer: 'top',
-        mood: 'thinking',
-        title: 'Dein Benutzername',
-        text: 'Gib hier deinen Spitznamen oder Vornamen ein. Du kannst ihn später jederzeit im Profil ändern.',
-      });
+      steps.push(
+        {
+          target: '#username-group',
+          sideAvoidTarget: '#login-card',
+          prefer: 'top',
+          mood: 'thinking',
+          title: 'Dein Benutzername',
+          text: 'Gib hier deinen Spitznamen oder Vornamen ein. Du kannst ihn später jederzeit im Profil ändern.',
+        },
+        {
+          target: '#email-group',
+          sideAvoidTarget: '#login-card',
+          prefer: 'top',
+          mood: 'neutral',
+          title: 'Deine E-Mail-Adresse',
+          text: 'Nach dem Erstellen deines Kontos bekommst du automatisch einen Bestätigungslink per E-Mail.',
+        },
+        {
+          target: '#password-group',
+          sideAvoidTarget: '#login-card',
+          prefer: 'top',
+          mood: 'worried',
+          title: 'Sicheres Passwort',
+          text: 'Wähle mindestens 6 Zeichen für deinen Account.',
+        },
+        {
+          target: '#login-submit-btn',
+          sideAvoidTarget: '#login-card',
+          prefer: 'top',
+          mood: 'excited',
+          title: 'Account erstellen & danach anmelden',
+          text: 'Klicke auf „Account erstellen“, bestätige den Link in deinem Postfach – und melde dich danach direkt im Bereich „Mit E-Mail anmelden“ an!',
+        }
+      );
+      return steps;
     }
 
     steps.push(
@@ -72,14 +104,14 @@ function AppShell() {
         prefer: 'top',
         mood: 'neutral',
         title: 'Deine E-Mail-Adresse',
-        text: 'Nach der Registrierung bekommst du automatisch einen Bestätigungslink per E-Mail.',
+        text: 'Gib hier deine Schul- oder Privat-E-Mail ein. Nach einer Registrierung bitte zuerst den Bestätigungslink im Postfach anklicken.',
       },
       {
         target: '#password-group',
         sideAvoidTarget: '#login-card',
         prefer: 'top',
         mood: 'worried',
-        title: 'Sicheres Passwort',
+        title: 'Dein Passwort',
         text: 'Mindestens 6 Zeichen. Falls du es einmal vergisst, kannst du über „Passwort vergessen?“ einen Reset-Link anfordern.',
       },
       {
@@ -88,14 +120,14 @@ function AppShell() {
         prefer: 'top',
         mood: 'excited',
         title: 'Anmelden oder mit Google starten',
-        text: 'Melde dich hier mit E-Mail oder direkt darunter mit Google an – danach startet automatisch deine Klassen-Tour!',
+        text: 'Melde dich hier mit E-Mail oder direkt darunter mit Google an – danach startet sofort deine Klassen-Tour!',
       },
       {
         target: '#mascot-login-btn',
         prefer: 'bottom',
         mood: 'shy',
         title: 'Immer für dich da!',
-        text: 'Wenn du Hilfe brauchst, findest du mich immer hier oben rechts. Klick auf „Von vorn ↺“ für eine weitere Runde oder auf „Überspringen“.',
+        text: 'Wenn du Hilfe brauchst, findest du mich immer hier oben rechts. Klick auf „Von vorn ↺“ oder starte deine Anmeldung.',
       }
     );
 
@@ -126,21 +158,34 @@ function AppShell() {
     return (
       <>
         <LoginView
+          mode={authMode}
+          onModeChange={(nextMode) => setAuthMode(nextMode)}
           onStartTour={(mode) => {
-            setLoginTourMode(mode);
+            setAuthMode(mode);
+            setTourJump({ index: 0, key: Date.now() });
             setLoginTourActive(true);
           }}
-          onAuthModeChange={(mode) => {
-            if (mode === 'login' || mode === 'register') {
-              setLoginTourMode(mode);
+          onSkipTour={closeLoginTour}
+          onRegisterSuccess={() => {
+            if (loginTourActive) {
+              setTourJump({ index: 2, key: Date.now() });
             }
           }}
-          onSkipTour={closeLoginTour}
         />
         <TourOverlay
           steps={loginTourSteps}
           active={loginTourActive}
           loopOnFinish
+          finishLabel={loginTourMode === 'register' ? 'Zum Anmelden →' : undefined}
+          onFinishAction={
+            loginTourMode === 'register'
+              ? () => {
+                  setAuthMode('login');
+                  setTourJump({ index: 2, key: Date.now() });
+                }
+              : undefined
+          }
+          jumpToStep={tourJump}
           onClose={closeLoginTour}
         />
       </>
