@@ -1,0 +1,235 @@
+import React, { useEffect, useState } from 'react';
+import type { TourStep } from '../types';
+import { MascotAvatar } from './MascotAvatar';
+
+interface TourOverlayProps {
+  steps: TourStep[];
+  active: boolean;
+  onClose: () => void;
+  onStepViewChange?: (step: TourStep) => void;
+}
+
+export function TourOverlay({
+  steps,
+  active,
+  onClose,
+  onStepViewChange,
+}: TourOverlayProps) {
+  const [index, setIndex] = useState(0);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const [avoidRect, setAvoidRect] = useState<DOMRect | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    vw: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    vh: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+
+  useEffect(() => {
+    if (!active) {
+      setIndex(0);
+      setRect(null);
+      setAvoidRect(null);
+      return;
+    }
+    const step = steps[index];
+    if (step && onStepViewChange) {
+      onStepViewChange(step);
+    }
+  }, [active, index, steps, onStepViewChange]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active, onClose]);
+
+  useEffect(() => {
+    if (!active) return;
+
+    const measure = () => {
+      setViewport({ vw: window.innerWidth, vh: window.innerHeight });
+
+      const step = steps[index];
+      if (!step?.target) {
+        setRect(null);
+        setAvoidRect(null);
+        return;
+      }
+      const el = document.querySelector(step.target);
+      if (!el) {
+        setRect(null);
+        setAvoidRect(null);
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) {
+        setRect(null);
+        setAvoidRect(null);
+        return;
+      }
+      setRect(r);
+
+      if (step.sideAvoidTarget) {
+        const avoidEl = document.querySelector(step.sideAvoidTarget);
+        const ar = avoidEl?.getBoundingClientRect();
+        setAvoidRect(ar && ar.width > 0 ? ar : null);
+      } else {
+        setAvoidRect(null);
+      }
+    };
+
+    measure();
+    const timer = window.setTimeout(measure, 120);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [active, index, steps]);
+
+  if (!active || steps.length === 0) return null;
+
+  const step = steps[index];
+  const { vw, vh } = viewport;
+  const pad = 6;
+
+  const sTop = rect ? Math.max(4, Math.round(rect.top - pad)) : 0;
+  const sLeft = rect ? Math.max(4, Math.round(rect.left - pad)) : 0;
+  const sWidth = rect ? Math.min(vw - 8, Math.round(rect.width + pad * 2)) : 0;
+  const sHeight = rect ? Math.round(rect.height + pad * 2) : 0;
+
+  const bubbleWidth = Math.min(450, vw - 16);
+  const estHeight = 200;
+  let bubbleLeft = Math.max(8, Math.round((vw - bubbleWidth) / 2));
+  let bubbleTop = Math.max(12, Math.round(vh / 2 - estHeight / 2));
+
+  if (rect) {
+    const refBox = avoidRect || rect;
+    const spaceRight = vw - (refBox.right + 14);
+    const spaceLeft = refBox.left - 14;
+    const spaceBelow = vh - (sTop + sHeight);
+    const spaceAbove = sTop;
+
+    let placed = false;
+    if (vw >= 880) {
+      if (spaceRight >= bubbleWidth + 12) {
+        bubbleLeft = Math.round(refBox.right + 16);
+        bubbleTop = Math.max(
+          16,
+          Math.min(vh - estHeight - 16, Math.round(rect.top + rect.height / 2 - estHeight / 2))
+        );
+        placed = true;
+      } else if (spaceLeft >= bubbleWidth + 12) {
+        bubbleLeft = Math.round(refBox.left - bubbleWidth - 16);
+        bubbleTop = Math.max(
+          16,
+          Math.min(vh - estHeight - 16, Math.round(rect.top + rect.height / 2 - estHeight / 2))
+        );
+        placed = true;
+      }
+    }
+
+    if (!placed) {
+      bubbleLeft = Math.max(
+        8,
+        Math.min(vw - bubbleWidth - 8, Math.round(sLeft + sWidth / 2 - bubbleWidth / 2))
+      );
+      if (step.prefer === 'top' && spaceAbove >= estHeight) {
+        bubbleTop = Math.max(12, sTop - estHeight - 10);
+      } else if (spaceBelow >= estHeight) {
+        bubbleTop = Math.min(vh - estHeight - 12, sTop + sHeight + 14);
+      } else if (spaceAbove >= estHeight) {
+        bubbleTop = Math.max(12, sTop - estHeight - 10);
+      } else {
+        bubbleTop = Math.max(12, vh - estHeight - 16);
+      }
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[900] pointer-events-none">
+      {!rect ? (
+        <div
+          className="fixed inset-0 bg-[#0b2545]/75 pointer-events-auto"
+          onClick={onClose}
+        />
+      ) : (
+        <div
+          className="fixed rounded-2xl pointer-events-none transition-all duration-200"
+          style={{
+            top: sTop,
+            left: sLeft,
+            width: sWidth,
+            height: sHeight,
+            boxShadow:
+              '0 0 0 150vmax rgba(11,37,69,0.72), 0 0 0 4px #4ade80, 0 0 24px rgba(74,222,128,0.55)',
+          }}
+        />
+      )}
+
+      <div
+        className="fixed z-[920] flex items-end gap-2 sm:gap-3 pointer-events-auto transition-all duration-200"
+        style={{
+          width: bubbleWidth,
+          left: bubbleLeft,
+          top: bubbleTop,
+        }}
+        role="dialog"
+        aria-label="Plattform-Tutorial"
+      >
+        <div className="w-20 h-24 sm:w-32 sm:h-36 shrink-0 drop-shadow-[0_12px_20px_rgba(11,37,69,0.45)] animate-mascot-bounce flex items-end justify-center">
+          <MascotAvatar mood={step.mood} className="w-full h-full" />
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 shadow-2xl border-2 border-emerald-300 flex-1 min-w-0">
+          <span className="inline-block bg-emerald-100 text-emerald-900 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full uppercase mb-1.5">
+            Schritt {index + 1} von {steps.length}
+          </span>
+          <h4 className="font-bold text-[#0b2545] text-sm sm:text-base mb-1">
+            {step.title}
+          </h4>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-3">
+            {step.text}
+          </p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-xs font-semibold text-slate-500 hover:text-[#0b2545] cursor-pointer"
+            >
+              Überspringen
+            </button>
+            <div className="flex gap-1.5">
+              {index > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIndex((i) => Math.max(0, i - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[#0b2545] text-xs font-bold cursor-pointer"
+                >
+                  ← Zurück
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (index + 1 < steps.length) {
+                    setIndex((i) => i + 1);
+                  } else {
+                    onClose();
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white text-xs font-bold cursor-pointer"
+              >
+                {index === steps.length - 1 ? 'Fertig' : 'Weiter →'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
