@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ADMIN_PORTRAIT_ID,
+  ADMIN_PORTRAIT_IMAGE,
   AVATAR_EYES,
   AVATAR_HAIRS,
   AVATAR_MOUTHS,
@@ -200,6 +202,9 @@ export function AvatarCanvas({
   className = 'w-10 h-10',
 }: AvatarCanvasProps) {
   const shapeClass = square ? 'rounded-2xl' : 'rounded-full';
+  const isAdminPortrait =
+    avatar.avatarMode === 'portrait' &&
+    avatar.avatarPortraitId === ADMIN_PORTRAIT_ID;
   const cacheKey = `${avatar.avatarOutfit}|${avatar.avatarHair}|${avatar.avatarEyes}|${avatar.avatarMouth}`;
   const fallbackSrc =
     AVATAR_OUTFITS.find((o) => o.id === avatar.avatarOutfit)?.src || BASE_BUST_IMAGE;
@@ -209,6 +214,8 @@ export function AvatarCanvas({
   );
 
   useEffect(() => {
+    if (isAdminPortrait) return;
+
     const cached = composedCache.get(cacheKey);
     if (cached) {
       setComposedUrl(cached);
@@ -232,6 +239,7 @@ export function AvatarCanvas({
       cancelled = true;
     };
   }, [
+    isAdminPortrait,
     avatar,
     avatar.avatarOutfit,
     avatar.avatarHair,
@@ -246,9 +254,11 @@ export function AvatarCanvas({
       className={`relative aspect-square bg-white overflow-hidden border border-slate-200 shrink-0 ${shapeClass} ${className}`}
     >
       <img
-        src={composedUrl}
-        alt="Dein Charakter-Avatar"
-        className="w-full h-full object-cover block"
+        src={isAdminPortrait ? ADMIN_PORTRAIT_IMAGE : composedUrl}
+        alt={isAdminPortrait ? 'Admin Charakter-Avatar' : 'Dein Charakter-Avatar'}
+        className={`w-full h-full object-cover block ${
+          isAdminPortrait ? 'object-top' : ''
+        }`}
       />
     </div>
   );

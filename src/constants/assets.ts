@@ -13,6 +13,11 @@ export const MASCOT_IMAGES: Record<MascotMood, string> = {
 export const BASE_BUST_IMAGE =
   '/assets/aistudio/Cartoon_bust_2D_frontal_view_fdedc717_66b5567b.jpg';
 
+export const ADMIN_PORTRAIT_ID = 'admin_cyber_custom';
+
+export const ADMIN_PORTRAIT_IMAGE =
+  '/assets/aistudio/Character_creation_request_for_a__7dd5e7b6_2K_7164b938.jpg';
+
 export interface AvatarPartOption {
   id: string;
   label: string;

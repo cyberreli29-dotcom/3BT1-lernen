@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ADMIN_PORTRAIT_ID,
+  ADMIN_PORTRAIT_IMAGE,
   AVATAR_EYES,
   AVATAR_HAIRS,
   AVATAR_MOUTHS,
@@ -14,6 +16,8 @@ interface ProfileViewProps {
   profile: PublicProfile;
   email: string;
   isAdmin: boolean;
+  isEarlyAccess?: boolean;
+  onRequestLogin?: () => void;
   onSaveProfile: (username: string, avatar: AvatarConfig) => Promise<void>;
 }
 
@@ -30,17 +34,26 @@ export function ProfileView({
   profile,
   email,
   isAdmin,
+  isEarlyAccess = false,
+  onRequestLogin,
   onSaveProfile,
 }: ProfileViewProps) {
+  const resolveInitialMode = (): AvatarConfig['avatarMode'] =>
+    isAdmin &&
+    profile.avatarMode === 'portrait' &&
+    profile.avatarPortraitId === ADMIN_PORTRAIT_ID
+      ? 'portrait'
+      : 'custom';
+
   const [username, setUsername] = useState(profile.username);
-  const [draftAvatar, setDraftAvatar] = useState<AvatarConfig>({
-    avatarMode: 'custom',
+  const [draftAvatar, setDraftAvatar] = useState<AvatarConfig>(() => ({
+    avatarMode: resolveInitialMode(),
     avatarOutfit: profile.avatarOutfit,
     avatarHair: profile.avatarHair,
     avatarEyes: profile.avatarEyes,
     avatarMouth: profile.avatarMouth,
     avatarPortraitId: profile.avatarPortraitId,
-  });
+  }));
   const [activeTab, setActiveTab] = useState<EditorTab>('outfit');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -49,14 +62,19 @@ export function ProfileView({
   useEffect(() => {
     setUsername(profile.username);
     setDraftAvatar({
-      avatarMode: 'custom',
+      avatarMode:
+        isAdmin &&
+        profile.avatarMode === 'portrait' &&
+        profile.avatarPortraitId === ADMIN_PORTRAIT_ID
+          ? 'portrait'
+          : 'custom',
       avatarOutfit: profile.avatarOutfit,
       avatarHair: profile.avatarHair,
       avatarEyes: profile.avatarEyes,
       avatarMouth: profile.avatarMouth,
       avatarPortraitId: profile.avatarPortraitId,
     });
-  }, [profile]);
+  }, [profile, isAdmin]);
 
   const handleSave = async () => {
     setErrorMsg(null);
@@ -67,9 +85,38 @@ export function ProfileView({
       return;
     }
 
+    const useAdminPortrait =
+      isAdmin &&
+      draftAvatar.avatarMode === 'portrait' &&
+      draftAvatar.avatarPortraitId === ADMIN_PORTRAIT_ID;
+
+    const finalAvatar: AvatarConfig = useAdminPortrait
+      ? {
+          ...draftAvatar,
+          avatarMode: 'portrait',
+          avatarPortraitId: ADMIN_PORTRAIT_ID,
+        }
+      : {
+          ...draftAvatar,
+          avatarMode: 'custom',
+          avatarPortraitId: 'portrait_smile',
+        };
+
     setSaving(true);
     try {
-      await onSaveProfile(username.trim(), { ...draftAvatar, avatarMode: 'custom' });
+      if (isAdmin && profile.uid) {
+        try {
+          const prefKey = `3bt1_admin_avatar_manual_custom_${profile.uid}`;
+          if (finalAvatar.avatarMode === 'custom') {
+            localStorage.setItem(prefKey, '1');
+          } else {
+            localStorage.removeItem(prefKey);
+          }
+        } catch {
+          // ignore localStorage errors
+        }
+      }
+      await onSaveProfile(username.trim(), finalAvatar);
       setSaveSuccess(true);
     } catch (err) {
       setErrorMsg(
@@ -217,46 +264,150 @@ export function ProfileView({
               Charakter personalisieren
             </span>
 
-            <div className="flex flex-wrap gap-2 mb-4" role="tablist">
-              {(
-                [
-                  { id: 'outfit', label: 'Outfit' },
-                  { id: 'hair', label: 'Haare' },
-                  { id: 'eyes', label: 'Augen' },
-                  { id: 'mouth', label: 'Mund' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                    activeTab === tab.id
-                      ? 'bg-[#0b2545] text-white border-[#0b2545]'
-                      : 'bg-[#f4f7f6] text-[#0b2545] border-[#d8e6df] hover:bg-emerald-50'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            {isAdmin && (
+              <div className="mb-5 p-3.5 rounded-2xl border border-[#d8e6df] bg-[#f4f7f6]/70">
+                <div className="text-xs font-bold text-[#0b2545] mb-2.5">
+                  Admin-Spezial-Avatar oder Baukasten wählen
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    id="admin-portrait-mode-btn"
+                    onClick={() => {
+                      setSaveSuccess(false);
+                      setDraftAvatar((prev) => ({
+                        ...prev,
+                        avatarMode: 'portrait',
+                        avatarPortraitId: ADMIN_PORTRAIT_ID,
+                      }));
+                    }}
+                    className={`flex items-center gap-3 p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      draftAvatar.avatarMode === 'portrait' &&
+                      draftAvatar.avatarPortraitId === ADMIN_PORTRAIT_ID
+                        ? 'border-[#16a34a] bg-emerald-50/80 ring-2 ring-[#16a34a]/20'
+                        : 'border-[#d8e6df] bg-white hover:border-[#0d9488]'
+                    }`}
+                  >
+                    <img
+                      src={ADMIN_PORTRAIT_IMAGE}
+                      alt="Admin Custom-Avatar"
+                      className="w-12 h-12 rounded-xl object-cover object-top border border-slate-200 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-[#0b2545]">
+                        Admin Custom-Avatar
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Exklusives Admin-Charakterbild
+                      </div>
+                    </div>
+                  </button>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {renderModularOptions(activeTab)}
-            </div>
+                  <button
+                    type="button"
+                    id="admin-custom-builder-btn"
+                    onClick={() => {
+                      setSaveSuccess(false);
+                      setDraftAvatar((prev) => ({
+                        ...prev,
+                        avatarMode: 'custom',
+                        avatarPortraitId: 'portrait_smile',
+                      }));
+                    }}
+                    className={`flex items-center gap-3 p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      draftAvatar.avatarMode === 'custom'
+                        ? 'border-[#16a34a] bg-emerald-50/80 ring-2 ring-[#16a34a]/20'
+                        : 'border-[#d8e6df] bg-white hover:border-[#0d9488]'
+                    }`}
+                  >
+                    <AvatarCanvas
+                      avatar={{
+                        ...draftAvatar,
+                        avatarMode: 'custom',
+                      }}
+                      square
+                      className="w-12 h-12 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-[#0b2545]">
+                        Baukasten-Charakter
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Outfit, Haare, Augen &amp; Mund
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isAdmin &&
+            draftAvatar.avatarMode === 'portrait' &&
+            draftAvatar.avatarPortraitId === ADMIN_PORTRAIT_ID ? (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs sm:text-sm text-emerald-950">
+                Dein exklusiver <strong>Admin Custom-Avatar</strong> ist aktiv und wird für alle im Klassen-Chat sowie in deinem Profil angezeigt. Klicke oben auf „Baukasten-Charakter“, falls du ihn manuell anpassen möchtest.
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2 mb-4" role="tablist">
+                  {(
+                    [
+                      { id: 'outfit', label: 'Outfit' },
+                      { id: 'hair', label: 'Haare' },
+                      { id: 'eyes', label: 'Augen' },
+                      { id: 'mouth', label: 'Mund' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === tab.id}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                        activeTab === tab.id
+                          ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                          : 'bg-[#f4f7f6] text-[#0b2545] border-[#d8e6df] hover:bg-emerald-50'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {renderModularOptions(activeTab)}
+                </div>
+              </>
+            )}
           </div>
 
-          <button
-            type="button"
-            id="profile-save-btn"
-            disabled={saving}
-            onClick={handleSave}
-            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white font-semibold text-sm sm:text-base cursor-pointer hover:opacity-95 disabled:opacity-60"
-          >
-            {saving ? 'Speichern...' : 'Profil & Charakter speichern'}
-          </button>
+          {isEarlyAccess ? (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs sm:text-sm text-slate-600">
+                Du bist im <strong>Early-Access ohne Account</strong>. Zum dauerhaften Speichern deines Avatars melde dich einfach kurz an.
+              </p>
+              {onRequestLogin && (
+                <button
+                  type="button"
+                  onClick={onRequestLogin}
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl bg-[#0b2545] hover:bg-[#133868] text-white text-xs sm:text-sm font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  Jetzt anmelden
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              id="profile-save-btn"
+              disabled={saving}
+              onClick={handleSave}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0b2545] via-[#0d9488] to-[#16a34a] text-white font-semibold text-sm sm:text-base cursor-pointer hover:opacity-95 disabled:opacity-60"
+            >
+              {saving ? 'Speichern...' : 'Profil & Charakter speichern'}
+            </button>
+          )}
         </div>
       </div>
     </section>

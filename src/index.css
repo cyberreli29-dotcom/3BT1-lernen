@@ -19,6 +19,8 @@
     background-color: var(--bg-main);
     color: var(--text-main);
     min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
     background-image:
       radial-gradient(circle at 12% 15%, rgba(22, 163, 74, 0.06) 0%, transparent 40%),
       radial-gradient(circle at 88% 82%, rgba(13, 148, 136, 0.07) 0%, transparent 40%);
@@ -32,6 +34,15 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Leuchtende Spielertitel (vom Admin vergeben) */
@@ -117,6 +128,11 @@
   50% { transform: translateY(-4px); }
 }
 
+@keyframes mascotFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3.5px); }
+}
+
 @keyframes cardFadeUp {
   from {
     opacity: 0;
@@ -154,6 +170,10 @@
   animation: mascotBounce 2.6s ease-in-out infinite;
 }
 
+.animate-mascot-float {
+  animation: mascotFloat 3.4s ease-in-out infinite;
+}
+
 .animate-card-enter {
   animation: cardFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -166,6 +186,113 @@
   animation: tourStepFade 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* 3D Karteikarten-Perspektive & Aufleucht-Effekte */
+.perspective-1400 {
+  perspective: 1400px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+@keyframes flashcardShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.animate-card-shimmer {
+  animation: flashcardShimmer 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes quizGlassEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.012);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes quizOptionIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes quizCorrectPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.028); }
+  100% { transform: scale(1); }
+}
+
+@keyframes quizWrongShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+
+@keyframes quizReveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-quiz-glass {
+  animation: quizGlassEnter 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-quiz-option {
+  animation: quizOptionIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-quiz-correct {
+  animation: quizCorrectPop 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-quiz-wrong {
+  animation: quizWrongShake 0.38s ease-out both;
+}
+
+.animate-quiz-reveal {
+  animation: quizReveal 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glow-cyber,
   .glow-gold,
@@ -173,10 +300,18 @@
   .glow-plasma,
   .glow-vip,
   .animate-mascot-bounce,
+  .animate-mascot-float,
   .animate-card-enter,
   .animate-tour-bubble,
-  .animate-tour-step {
+  .animate-tour-step,
+  .animate-card-shimmer,
+  .animate-quiz-glass,
+  .animate-quiz-option,
+  .animate-quiz-correct,
+  .animate-quiz-wrong,
+  .animate-quiz-reveal {
     animation: none !important;
   }
 }
+
 

@@ -17,8 +17,16 @@ import type { TourStep } from './types';
 const LOGIN_TOUR_SEEN_KEY = '3bt1_tour_login_seen';
 
 function AppShell() {
-  const { authReady, user, isVerified, isAdmin, profile, sanction, logout } =
-    useAuth();
+  const {
+    authReady,
+    user,
+    isEarlyAccess,
+    isVerified,
+    isAdmin,
+    profile,
+    sanction,
+    logout,
+  } = useAuth();
   const [loginTourActive, setLoginTourActive] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [tourJump, setTourJump] = useState<{ index: number; key: number } | null>(
@@ -28,7 +36,7 @@ function AppShell() {
     authMode === 'register' ? 'register' : 'login';
 
   useEffect(() => {
-    if (!authReady || user) {
+    if (!authReady || user || isEarlyAccess) {
       setLoginTourActive(false);
       return;
     }
@@ -143,8 +151,8 @@ function AppShell() {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="bg-white rounded-3xl px-8 py-7 border border-[#d8e6df] shadow-sm text-center">
-          <div className="w-16 h-16 mx-auto mb-3">
-            <MascotAvatar mood="happy" className="w-16 h-16 mx-auto" />
+          <div className="w-18 h-20 mx-auto mb-3 flex items-center justify-center drop-shadow-[0_8px_14px_rgba(11,37,69,0.16)] animate-mascot-float">
+            <MascotAvatar mood="happy" className="w-full h-full" />
           </div>
           <p className="text-sm font-semibold text-[#0b2545]">
             Lernplattform 3BT1 wird geladen...
@@ -154,7 +162,7 @@ function AppShell() {
     );
   }
 
-  if (!user) {
+  if (!user && !isEarlyAccess) {
     return (
       <>
         <LoginView
@@ -192,7 +200,7 @@ function AppShell() {
     );
   }
 
-  if (!isVerified) {
+  if (user && !isVerified) {
     return <VerifyEmailView />;
   }
 
@@ -200,8 +208,8 @@ function AppShell() {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="bg-white rounded-3xl px-8 py-7 border border-[#d8e6df] shadow-sm text-center">
-          <div className="w-16 h-16 mx-auto mb-3">
-            <MascotAvatar mood="thinking" className="w-16 h-16 mx-auto" />
+          <div className="w-18 h-20 mx-auto mb-3 flex items-center justify-center drop-shadow-[0_8px_14px_rgba(11,37,69,0.16)] animate-mascot-float">
+            <MascotAvatar mood="thinking" className="w-full h-full" />
           </div>
           <p className="text-sm font-semibold text-[#0b2545]">
             Dein Klassenprofil wird vorbereitet...
@@ -216,8 +224,8 @@ function AppShell() {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white rounded-3xl p-7 border border-red-200 shadow-lg text-center animate-card-enter">
-          <div className="w-20 h-20 mx-auto mb-3">
-            <MascotAvatar mood={isBan ? 'angry' : 'worried'} className="w-20 h-20 mx-auto" />
+          <div className="w-22 h-24 mx-auto mb-3 flex items-center justify-center drop-shadow-[0_8px_14px_rgba(11,37,69,0.18)] animate-mascot-float">
+            <MascotAvatar mood={isBan ? 'angry' : 'worried'} className="w-full h-full" />
           </div>
           <span className="inline-block px-3 py-1 rounded-full bg-red-100 text-red-800 text-xs font-extrabold uppercase mb-2">
             {isBan ? 'Account dauerhaft gesperrt' : 'Vorübergehender Timeout'}

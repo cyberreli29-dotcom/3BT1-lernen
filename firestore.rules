@@ -111,7 +111,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'username', 'titleText', 'titleGlow',
           'avatarMode', 'avatarOutfit', 'avatarHair', 'avatarEyes',
-          'avatarMouth', 'avatarPortraitId', 'createdAt', 'updatedAt'
+          'avatarMouth', 'avatarPortraitId', 'gameBestScore', 'completedItems',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == userId
@@ -124,6 +125,12 @@ service cloud.firestore {
         && data.avatarEyes is string && data.avatarEyes.size() >= 1 && data.avatarEyes.size() <= 32
         && data.avatarMouth is string && data.avatarMouth.size() >= 1 && data.avatarMouth.size() <= 32
         && data.avatarPortraitId is string && data.avatarPortraitId.size() <= 64
+        && (!('gameBestScore' in data) || (data.gameBestScore is int && data.gameBestScore >= 0 && data.gameBestScore <= 1000000))
+        && (!('completedItems' in data) || (
+          data.completedItems is list
+          && data.completedItems.size() <= 20
+          && (data.completedItems.size() == 0 || (data.completedItems[0] is string && data.completedItems[0].size() >= 1 && data.completedItems[0].size() <= 80))
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -222,9 +229,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'roomId', 'uid', 'authorName', 'authorTitle', 'authorTitleGlow',
+          'authorIsAdmin', 'avatarMode', 'avatarOutfit', 'avatarHair',
+          'avatarEyes', 'avatarMouth', 'avatarPortraitId', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'uid', 'authorName', 'authorTitle', 'authorTitleGlow',
+          'authorIsAdmin', 'avatarMode', 'avatarOutfit', 'avatarHair',
+          'avatarEyes', 'avatarMouth', 'avatarPortraitId', 'text', 'createdAt'
+        ])
+        && data.roomId == 'class'
+        && isValidId(data.uid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 24
+        && data.authorTitle is string && data.authorTitle.size() <= 32
+        && data.authorTitleGlow is string && isValidGlow(data.authorTitleGlow)
+        && data.authorIsAdmin is bool
+        && data.avatarMode in ['custom', 'portrait']
+        && data.avatarOutfit is string && data.avatarOutfit.size() >= 1 && data.avatarOutfit.size() <= 32
+        && data.avatarHair is string && data.avatarHair.size() >= 1 && data.avatarHair.size() <= 32
+        && data.avatarEyes is string && data.avatarEyes.size() >= 1 && data.avatarEyes.size() <= 32
+        && data.avatarMouth is string && data.avatarMouth.size() >= 1 && data.avatarMouth.size() <= 32
+        && data.avatarPortraitId is string && data.avatarPortraitId.size() <= 64
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
     match /publicProfiles/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && isVerifiedUser();
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
 
       allow create: if isValidId(userId)
@@ -235,7 +269,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (incoming().titleText == '' && incoming().titleGlow == '')
+          || (
+            incoming().titleText == ''
+            && incoming().titleGlow == ''
+            && incoming().avatarMode == 'custom'
+            && incoming().avatarPortraitId != 'admin_cyber_custom'
+          )
         );
 
       allow update: if isValidId(userId)
@@ -249,7 +288,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'username', 'titleText', 'titleGlow',
               'avatarMode', 'avatarOutfit', 'avatarHair', 'avatarEyes',
-              'avatarMouth', 'avatarPortraitId', 'updatedAt'
+              'avatarMouth', 'avatarPortraitId', 'gameBestScore', 'completedItems',
+              'updatedAt'
             ])
           )
           || (
@@ -257,9 +297,12 @@ service cloud.firestore {
             && isNotSanctioned()
             && incoming().titleText == existing().titleText
             && incoming().titleGlow == existing().titleGlow
+            && incoming().avatarMode == 'custom'
+            && incoming().avatarPortraitId != 'admin_cyber_custom'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'username', 'avatarMode', 'avatarOutfit', 'avatarHair',
-              'avatarEyes', 'avatarMouth', 'avatarPortraitId', 'updatedAt'
+              'avatarEyes', 'avatarMouth', 'avatarPortraitId',
+              'gameBestScore', 'completedItems', 'updatedAt'
             ])
           )
         );
@@ -386,6 +429,34 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.roomId == 'class';
+
+      allow create: if isValidId(messageId)
+        && isVerifiedUser()
+        && isValidChatMessage(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isNotSanctioned()
+        && (
+          (isAdmin() && incoming().authorIsAdmin == true)
+          || (!isAdmin() && incoming().authorIsAdmin == false && incoming().avatarMode == 'custom' && incoming().avatarPortraitId != 'admin_cyber_custom')
+        )
+        && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
+        && incoming().authorName == get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username
+        && incoming().authorTitle == get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.titleText
+        && incoming().authorTitleGlow == get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.titleGlow;
+
+      allow update: if false;
+
+      allow delete: if isValidId(messageId)
+        && (
+          isAdmin()
+          || (isVerifiedUser() && isNotSanctioned() && existing().uid == request.auth.uid)
+        );
     }
   }
 }

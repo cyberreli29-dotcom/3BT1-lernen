@@ -3,10 +3,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   increment,
   limit,
+  onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -16,12 +19,13 @@ import {
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../constants/subjects';
-import { DEFAULT_AVATAR } from '../constants/assets';
+import { ADMIN_PORTRAIT_ID, DEFAULT_AVATAR } from '../constants/assets';
 import type {
   ActivityEventType,
   ActivityLogItem,
   AdminUserEntry,
   AvatarConfig,
+  ChatMessage,
   DonationItem,
   GlowStyleId,
   ModerationStatus,
@@ -32,9 +36,15 @@ import type {
   UserSanctionInfo,
 } from '../types';
 import {
+  readLocalProgressSnapshot,
+  mergeProgressSnapshots,
+} from '../utils/progressSync';
+import {
   BLUEPRINT_LIMITS,
   deriveDefaultUsername,
   evaluateUserSanction,
+  generateChronoChatId,
+  sanitizeCompletedItems,
 } from '../utils/validation';
 
 function getMillis(ts: unknown): number {
@@ -65,9 +75,28 @@ export async function checkIsAdmin(user: User): Promise<boolean> {
   }
 }
 
+function hasManualCustomAvatarPreference(uid: string): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      Boolean(window.localStorage?.getItem(`3bt1_admin_avatar_manual_custom_${uid}`))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function areCompletedItemsEqual(a?: string[], b?: string[]): boolean {
+  const left = Array.isArray(a) ? a : [];
+  const right = Array.isArray(b) ? b : [];
+  if (left.length !== right.length) return false;
+  return left.every((item, idx) => item === right[idx]);
+}
+
 export async function ensureUserProfile(
   user: User,
-  preferredUsername?: string
+  preferredUsername?: string,
+  isAdmin = false
 ): Promise<{
   profile: PublicProfile;
   sanction: UserSanctionInfo;
@@ -123,7 +152,61 @@ export async function ensureUserProfile(
     handleFirestoreError(error, OperationType.WRITE, `userPrivate/${user.uid}`);
   }
 
+  const localProgress = readLocalProgressSnapshot();
+
   if (existingProfile) {
+    const updates: Record<string, unknown> = {};
+    const shouldAssignAdminAvatar =
+      isAdmin &&
+      existingProfile.avatarPortraitId !== ADMIN_PORTRAIT_ID &&
+      !hasManualCustomAvatarPreference(user.uid);
+
+    if (shouldAssignAdminAvatar) {
+      updates.avatarMode = 'portrait';
+      updates.avatarPortraitId = ADMIN_PORTRAIT_ID;
+      existingProfile = {
+        ...existingProfile,
+        avatarMode: 'portrait',
+        avatarPortraitId: ADMIN_PORTRAIT_ID,
+      };
+    }
+
+    const mergedProgress = mergeProgressSnapshots(
+      existingProfile.gameBestScore,
+      existingProfile.completedItems,
+      localProgress
+    );
+    const currentScore =
+      typeof existingProfile.gameBestScore === 'number'
+        ? existingProfile.gameBestScore
+        : 0;
+    const scoreChanged = mergedProgress.gameBestScore !== currentScore;
+    const itemsChanged = !areCompletedItemsEqual(
+      mergedProgress.completedItems,
+      existingProfile.completedItems
+    );
+
+    if (scoreChanged || itemsChanged || existingProfile.gameBestScore === undefined) {
+      updates.gameBestScore = mergedProgress.gameBestScore;
+      updates.completedItems = mergedProgress.completedItems;
+      existingProfile = {
+        ...existingProfile,
+        gameBestScore: mergedProgress.gameBestScore,
+        completedItems: mergedProgress.completedItems,
+      };
+    }
+
+    if (Object.keys(updates).length > 0) {
+      try {
+        await updateDoc(profileRef, {
+          ...updates,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        console.warn('Profil-Abgleich konnte nicht gespeichert werden:', error);
+      }
+    }
+
     return { profile: existingProfile, sanction, isNewAccount: false };
   }
 
@@ -131,12 +214,23 @@ export async function ensureUserProfile(
     preferredUsername?.trim() || deriveDefaultUsername(user.displayName || user.email)
   ).slice(0, BLUEPRINT_LIMITS.USERNAME_MAX);
 
+  const initialProgress = mergeProgressSnapshots(0, [], localProgress);
+  const avatarBase: AvatarConfig = isAdmin
+    ? {
+        ...DEFAULT_AVATAR,
+        avatarMode: 'portrait',
+        avatarPortraitId: ADMIN_PORTRAIT_ID,
+      }
+    : DEFAULT_AVATAR;
+
   const newProfile: PublicProfile = {
     uid: user.uid,
     username,
     titleText: '',
     titleGlow: '',
-    ...DEFAULT_AVATAR,
+    ...avatarBase,
+    gameBestScore: initialProgress.gameBestScore,
+    completedItems: initialProgress.completedItems,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -153,23 +247,63 @@ export async function ensureUserProfile(
 export async function updateOwnProfile(
   uid: string,
   username: string,
-  avatar: AvatarConfig
+  avatar: AvatarConfig,
+  isAdmin = false
 ): Promise<void> {
   const cleanName = username.trim().slice(0, BLUEPRINT_LIMITS.USERNAME_MAX);
+  const useAdminPortrait =
+    isAdmin &&
+    avatar.avatarMode === 'portrait' &&
+    avatar.avatarPortraitId === ADMIN_PORTRAIT_ID;
   const path = `publicProfiles/${uid}`;
   try {
     await updateDoc(doc(db, 'publicProfiles', uid), {
       username: cleanName,
-      avatarMode: avatar.avatarMode,
+      avatarMode: useAdminPortrait ? 'portrait' : 'custom',
       avatarOutfit: avatar.avatarOutfit.slice(0, 32),
       avatarHair: avatar.avatarHair.slice(0, 32),
       avatarEyes: avatar.avatarEyes.slice(0, 32),
       avatarMouth: avatar.avatarMouth.slice(0, 32),
-      avatarPortraitId: avatar.avatarPortraitId.slice(0, 64),
+      avatarPortraitId: useAdminPortrait ? ADMIN_PORTRAIT_ID : 'portrait_smile',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncPublicProgress(
+  uid: string,
+  gameBestScore: number,
+  completedItems: string[]
+): Promise<void> {
+  const path = `publicProfiles/${uid}`;
+  const safeScore = Math.max(
+    0,
+    Math.min(1_000_000, Math.floor(Number(gameBestScore) || 0))
+  );
+  const cleanItems = sanitizeCompletedItems(completedItems);
+  try {
+    await updateDoc(doc(db, 'publicProfiles', uid), {
+      gameBestScore: safeScore,
+      completedItems: cleanItems,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchPublicProfileByUid(
+  uid: string
+): Promise<PublicProfile | null> {
+  const path = `publicProfiles/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicProfiles', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as PublicProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
@@ -488,4 +622,118 @@ export async function adminModerateUser(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function updateDonationStatus(
+  donationId: string,
+  status: 'open' | 'done'
+): Promise<void> {
+  const path = `donations/${donationId}`;
+  try {
+    await updateDoc(doc(db, 'donations', donationId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+function extractFallbackTimestampFromId(id: string): number {
+  const match = /^msg_(\d+)_/.exec(id);
+  return match ? Number(match[1]) || 0 : 0;
+}
+
+export function subscribeClassChat(
+  onMessages: (messages: ChatMessage[]) => void,
+  onError?: (error: unknown) => void
+): () => void {
+  const path = 'chatMessages';
+  const q = query(
+    collection(db, path),
+    where('roomId', '==', 'class'),
+    orderBy(documentId(), 'desc'),
+    limit(60)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: ChatMessage[] = snapshot.docs.map((d) => {
+        const data = d.data() as Omit<ChatMessage, 'id' | 'createdAtMs'>;
+        const tsMs = getMillis(data.createdAt);
+        return {
+          id: d.id,
+          ...data,
+          createdAtMs: tsMs > 0 ? tsMs : extractFallbackTimestampFromId(d.id),
+        };
+      });
+      items.sort((a, b) => {
+        const diff = (a.createdAtMs || 0) - (b.createdAtMs || 0);
+        return diff !== 0 ? diff : a.id.localeCompare(b.id);
+      });
+      onMessages(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export async function sendClassChatMessage(input: {
+  profile: PublicProfile;
+  isAdmin: boolean;
+  text: string;
+}): Promise<void> {
+  const messageId = generateChronoChatId();
+  const path = `chatMessages/${messageId}`;
+  const cleanText = input.text.trim().slice(0, BLUEPRINT_LIMITS.CHAT_TEXT_MAX);
+  const cleanName = (input.profile.username.trim() || 'Schüler').slice(
+    0,
+    BLUEPRINT_LIMITS.USERNAME_MAX
+  );
+  const cleanTitle = (input.profile.titleText || '').slice(
+    0,
+    BLUEPRINT_LIMITS.TITLE_TEXT_MAX
+  );
+
+  const useAdminPortrait =
+    Boolean(input.isAdmin) &&
+    input.profile.avatarMode === 'portrait' &&
+    input.profile.avatarPortraitId === ADMIN_PORTRAIT_ID;
+
+  try {
+    await setDoc(doc(db, 'chatMessages', messageId), {
+      roomId: 'class',
+      uid: input.profile.uid,
+      authorName: cleanName,
+      authorTitle: cleanTitle,
+      authorTitleGlow: cleanTitle ? input.profile.titleGlow || '' : '',
+      authorIsAdmin: Boolean(input.isAdmin),
+      avatarMode: useAdminPortrait ? 'portrait' : 'custom',
+      avatarOutfit: (input.profile.avatarOutfit || DEFAULT_AVATAR.avatarOutfit).slice(0, 32),
+      avatarHair: (input.profile.avatarHair || DEFAULT_AVATAR.avatarHair).slice(0, 32),
+      avatarEyes: (input.profile.avatarEyes || DEFAULT_AVATAR.avatarEyes).slice(0, 32),
+      avatarMouth: (input.profile.avatarMouth || DEFAULT_AVATAR.avatarMouth).slice(0, 32),
+      avatarPortraitId: useAdminPortrait ? ADMIN_PORTRAIT_ID : 'portrait_smile',
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteClassChatMessage(messageId: string): Promise<void> {
+  const path = `chatMessages/${messageId}`;
+  try {
+    await deleteDoc(doc(db, 'chatMessages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 

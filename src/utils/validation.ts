@@ -17,6 +17,9 @@ export const BLUEPRINT_LIMITS = {
   DONATION_IMAGE_MAX_CHARS: 250000,
   MODERATION_REASON_MAX: 200,
   ACTIVITY_DETAILS_MAX: 240,
+  CHAT_TEXT_MAX: 500,
+  COMPLETED_ITEMS_MAX: 20,
+  COMPLETED_ITEM_TEXT_MAX: 80,
 } as const;
 
 export function isValidDocId(id: string): boolean {
@@ -249,4 +252,38 @@ export function formatTimeoutRemaining(
   if (mins > 0) return `${mins} Min.`;
   return `${diffSec} Sek.`;
 }
+
+export function validateChatMessageInput(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return 'Bitte gib zuerst eine Nachricht ein.';
+  }
+  if (trimmed.length > BLUEPRINT_LIMITS.CHAT_TEXT_MAX) {
+    return `Die Nachricht darf maximal ${BLUEPRINT_LIMITS.CHAT_TEXT_MAX} Zeichen lang sein.`;
+  }
+  return null;
+}
+
+export function generateChronoChatId(nowMs: number = Date.now()): string {
+  const safeMs = Math.max(0, Math.floor(nowMs));
+  const padded = String(safeMs).padStart(14, '0');
+  const suffix = Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+  return `msg_${padded}_${suffix}`;
+}
+
+export function sanitizeCompletedItems(items: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().slice(0, BLUEPRINT_LIMITS.COMPLETED_ITEM_TEXT_MAX);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+    if (result.length >= BLUEPRINT_LIMITS.COMPLETED_ITEMS_MAX) break;
+  }
+  return result;
+}
+
+
 

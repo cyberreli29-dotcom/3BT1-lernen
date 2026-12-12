@@ -41,8 +41,8 @@ export function VerifyEmailView() {
   return (
     <div className="min-h-screen flex items-center justify-center px-5 py-12">
       <div className="w-full max-w-md bg-white rounded-3xl p-8 border border-[#d8e6df] shadow-lg text-center">
-        <div className="w-24 h-24 mx-auto mb-4">
-          <MascotAvatar mood="thinking" className="w-24 h-24 mx-auto" />
+        <div className="w-24 h-28 mx-auto mb-4 flex items-center justify-center drop-shadow-[0_8px_14px_rgba(11,37,69,0.16)] animate-mascot-float">
+          <MascotAvatar mood="thinking" className="w-full h-full" />
         </div>
         <h2 className="text-2xl font-bold text-[#0b2545] mb-2">
           E-Mail kurz bestätigen

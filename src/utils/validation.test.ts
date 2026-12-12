@@ -9,14 +9,18 @@ import {
   formatDurationGerman,
   formatRelativeActivity,
   formatTimeoutRemaining,
+  generateChronoChatId,
   isValidDocId,
   mapFirebaseAuthError,
+  sanitizeCompletedItems,
+  validateChatMessageInput,
   validateDonationInput,
   validateEmailInput,
   validatePasswordInput,
   validateTestInput,
   validateUsernameInput,
 } from './validation';
+import { mergeProgressSnapshots } from './progressSync';
 import type { DonationItem, TestItem } from '../types';
 
 test('validateEmailInput accepts valid email and rejects invalid ones', () => {
@@ -234,4 +238,50 @@ test('evaluateUserSanction handles active, expired timeout, active timeout, and 
   assert.equal(formatTimeoutRemaining(now + 2 * 86_400_000, now), '2 T. 0 Std.');
   assert.equal(formatTimeoutRemaining(now - 500, now), 'Abgelaufen');
 });
+
+test('validateChatMessageInput enforces non-empty and max length', () => {
+  assert.equal(validateChatMessageInput('Hallo Klasse!'), null);
+  assert.notEqual(validateChatMessageInput('   '), null);
+  assert.notEqual(
+    validateChatMessageInput('x'.repeat(BLUEPRINT_LIMITS.CHAT_TEXT_MAX + 1)),
+    null
+  );
+});
+
+test('generateChronoChatId generates valid, lexicographically chronological IDs', () => {
+  const earlier = generateChronoChatId(1_700_000_000_000);
+  const later = generateChronoChatId(1_700_000_001_000);
+  assert.equal(isValidDocId(earlier), true);
+  assert.equal(isValidDocId(later), true);
+  assert.equal(earlier < later, true);
+});
+
+test('sanitizeCompletedItems deduplicates, trims, truncates and caps at 20 items', () => {
+  const raw = [
+    '  Probetest: Knochen (90%)  ',
+    '',
+    'Probetest: Knochen (90%)',
+    'x'.repeat(120),
+    ...Array.from({ length: 25 }, (_, i) => `Einheit ${i}`),
+  ];
+  const clean = sanitizeCompletedItems(raw);
+  assert.equal(clean.length, BLUEPRINT_LIMITS.COMPLETED_ITEMS_MAX);
+  assert.equal(clean[0], 'Probetest: Knochen (90%)');
+  assert.equal(clean[1].length, BLUEPRINT_LIMITS.COMPLETED_ITEM_TEXT_MAX);
+});
+
+test('mergeProgressSnapshots keeps highest score and merges unique completed items', () => {
+  const merged = mergeProgressSnapshots(
+    42,
+    ['Probetest: Zellbiologie (85%)', 'Bio-Flug (Alle Themen): 42 Pkt.'],
+    {
+      gameBestScore: 55,
+      completedItems: ['Probetest: Zellbiologie (85%)', 'Karteikarten: Knochen · Leicht (100%)'],
+    }
+  );
+  assert.equal(merged.gameBestScore, 55);
+  assert.equal(merged.completedItems.length, 3);
+  assert.equal(merged.completedItems.includes('Karteikarten: Knochen · Leicht (100%)'), true);
+});
+
 

@@ -54,6 +54,15 @@
           "minLength": 0,
           "maxLength": 64
         },
+        "gameBestScore": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "completedItems": {
+          "type": "array",
+          "description": "Bounded list (max 20) of completed practice test or flashcard milestone labels."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -370,6 +379,94 @@
         "details",
         "createdAt"
       ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time class chat message authored by a verified signed-in user.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "enum": ["class"]
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "authorTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "authorTitleGlow": {
+          "type": "string",
+          "enum": ["", "glow-cyber", "glow-gold", "glow-holo", "glow-plasma", "glow-vip"]
+        },
+        "authorIsAdmin": {
+          "type": "boolean"
+        },
+        "avatarMode": {
+          "type": "string",
+          "enum": ["custom", "portrait"]
+        },
+        "avatarOutfit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatarHair": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatarEyes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatarMouth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatarPortraitId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "uid",
+        "authorName",
+        "authorTitle",
+        "authorTitleGlow",
+        "authorIsAdmin",
+        "avatarMode",
+        "avatarOutfit",
+        "avatarHair",
+        "avatarEyes",
+        "avatarMouth",
+        "avatarPortraitId",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -396,6 +493,10 @@
     "/activityLogs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLog" },
       "description": "Immutable user and moderation activity log visible only to admins."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Shared real-time class chat messages for verified signed-in users."
     }
   }
 }

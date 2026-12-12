@@ -8,6 +8,8 @@ import { MascotAvatar } from './MascotAvatar';
 
 interface DonateViewProps {
   ownDonations: DonationItem[];
+  isEarlyAccess?: boolean;
+  onRequestLogin?: () => void;
   onSubmitDonation: (payload: {
     subject: SubjectId;
     note: string;
@@ -19,6 +21,8 @@ interface DonateViewProps {
 
 export function DonateView({
   ownDonations,
+  isEarlyAccess = false,
+  onRequestLogin,
   onSubmitDonation,
   onDeleteOwnDonation,
   onOpenLightbox,
@@ -107,6 +111,30 @@ export function DonateView({
       </div>
 
       <div className="max-w-2xl mx-auto bg-white rounded-3xl p-6 sm:p-8 border border-[#d8e6df] shadow-sm">
+        {isEarlyAccess ? (
+          <div className="text-center py-4 space-y-4">
+            <div className="w-20 h-22 mx-auto flex items-center justify-center drop-shadow-[0_8px_14px_rgba(11,37,69,0.16)] animate-mascot-float">
+              <MascotAvatar mood="happy" className="w-full h-full" />
+            </div>
+            <h3 className="font-display text-lg font-bold text-[#0b2545]">
+              Early-Access ohne Account aktiv
+            </h3>
+            <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+              Alle Lernstudios, Folien, Karteikarten und Probetests kannst du sofort nutzen.
+              Um eigene Mitschriften an die Klasse zu senden, melde dich kurz mit einem Account an.
+            </p>
+            {onRequestLogin && (
+              <button
+                type="button"
+                onClick={onRequestLogin}
+                className="inline-flex items-center justify-center min-h-[44px] px-6 rounded-xl bg-[#0b2545] hover:bg-[#133868] text-white text-sm font-semibold cursor-pointer"
+              >
+                Zur Anmeldung / Registrierung
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
         {successMsg && (
           <div className="flex items-center gap-3 text-emerald-900 bg-emerald-50 border border-emerald-200 px-4 py-3 rounded-xl text-sm font-semibold mb-5">
             <div className="w-12 h-12 shrink-0 flex items-center justify-center">
@@ -232,6 +260,8 @@ export function DonateView({
             {submitting ? 'Wird gesendet...' : 'Fotos an Admin senden'}
           </button>
         </form>
+          </>
+        )}
       </div>
 
       {ownDonations.length > 0 && (
