@@ -28,8 +28,14 @@ import type {
 } from '../../types';
 import { safeGetLocal, safeSetLocal } from '../../utils/storage';
 import {
+  calculatePinchZoomPercent,
+  clampZoomPercent,
   computeStrokeWidthPx,
   doesEraserHitStroke,
+  getTouchDistance,
+  getTouchMidpoint,
+  MAX_WORKSHEET_ZOOM,
+  MIN_WORKSHEET_ZOOM,
   normalizePagePoint,
   shouldAcceptPointerStroke,
 } from '../../utils/worksheetEngine';
@@ -62,7 +68,7 @@ const PEN_WIDTHS = [
   { id: 'bold', label: 'Dick', ratio: 0.0058, dotSizeClass: 'w-3.5 h-3.5' },
 ] as const;
 
-const ZOOM_STEPS = [100, 130, 165, 200] as const;
+const ZOOM_STEP_BUTTONS = [100, 130, 165, 200, 240] as const;
 
 function getPageStorageKey(testId: string, pageKey: string | number): string {
   return `3bt1_ws_ink_${testId}_p${pageKey}`;
@@ -352,8 +358,7 @@ function ContinuousWorksheetPage({
     }
 
     if (!shouldAcceptPointerStroke(e.pointerType, stylusOnlyMode)) {
-      setPalmNotice(true);
-      window.setTimeout(() => setPalmNotice(false), 1600);
+      // Finger touches silently pan & pinch-zoom when stylus-separation mode is active
       return;
     }
 
@@ -362,6 +367,8 @@ function ContinuousWorksheetPage({
 
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // Lock touchAction synchronously while pen/mouse stroke is active so tablet browsers never steal pen strokes for scroll
+    canvas.style.touchAction = 'none';
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -393,6 +400,17 @@ function ContinuousWorksheetPage({
       points: [pt],
     };
     redrawCanvas();
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (activeTool === 'pan') return;
+    const t = e.touches[0] as (React.Touch & { touchType?: string }) | undefined;
+    // On iPadOS Safari, Apple Pencil reports touchType === 'stylus'; prevent Safari scroll/callout without blocking fingers
+    if (t?.touchType === 'stylus' || !stylusOnlyMode) {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+      }
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -428,6 +446,8 @@ function ContinuousWorksheetPage({
     activePointerIdRef.current = null;
     const canvas = canvasRef.current;
     if (canvas) {
+      canvas.style.touchAction =
+        stylusOnlyMode || activeTool === 'pan' || activeTool === 'text' ? 'pan-x pan-y' : 'none';
       try {
         if (canvas.hasPointerCapture(e.pointerId)) {
           canvas.releasePointerCapture(e.pointerId);
@@ -495,77 +515,110 @@ function ContinuousWorksheetPage({
         </div>
       )}
 
-      {/* Horizontal Scroll Wrapper only when zoomed > 100% */}
+      {/* Page Stage (full width of zoomed stream; unified viewport handles 2D pan/zoom) */}
       <div
-        className={
-          zoomPercent > 100
-            ? 'w-full overflow-x-auto rounded-xl border border-slate-300 bg-slate-200/70 p-1.5'
-            : 'w-full'
-        }
+        ref={stageRef}
+        data-testid={`worksheet-stage-${pageKey}`}
+        style={{
+          aspectRatio: String(aspectRatio),
+          containerType: 'inline-size',
+        }}
+        className={`relative w-full mx-auto bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden select-none ${
+          linedPaper
+            ? 'bg-[linear-gradient(to_bottom,transparent_35px,#cbd5e1_36px)] bg-[length:100%_36px]'
+            : ''
+        }`}
       >
-        <div
-          ref={stageRef}
-          data-testid={`worksheet-stage-${pageKey}`}
-          style={{
-            width: `${zoomPercent}%`,
-            minWidth: zoomPercent > 100 ? `${zoomPercent}%` : '100%',
-            aspectRatio: String(aspectRatio),
-          }}
-          className={`relative mx-auto bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden select-none ${
-            linedPaper
-              ? 'bg-[linear-gradient(to_bottom,transparent_35px,#cbd5e1_36px)] bg-[length:100%_36px]'
-              : ''
-          }`}
-        >
-          {backgroundImageUrl && (
-            <img
-              src={backgroundImageUrl}
-              alt={backgroundAlt || pageLabel}
-              draggable={false}
-              className="w-full h-full object-contain block pointer-events-none select-none"
-            />
-          )}
+        {backgroundImageUrl && (
+          <img
+            src={backgroundImageUrl}
+            alt={backgroundAlt || pageLabel}
+            draggable={false}
+            className="w-full h-full object-contain block pointer-events-none select-none"
+          />
+        )}
 
-          {/* 1:1 Inline Solutions Overlay directly on the PDF Blanks */}
-          {showSolutions && solution && solution.overlays.length > 0 && (
-            <div
-              data-testid={`solution-overlay-${pageKey}`}
-              className="absolute inset-0 z-[5] pointer-events-none"
-            >
-              {solution.overlays.map((ov, idx) => (
+        {/* 1:1 Baseline-Anchored Solution Overlays (scale proportionally via cqw, never hide printed text) */}
+        {showSolutions && solution && solution.overlays.length > 0 && (
+          <div
+            data-testid={`solution-overlay-${pageKey}`}
+            className="absolute inset-0 z-[5] pointer-events-none"
+          >
+            {solution.overlays.map((ov, idx) => {
+              const variant = ov.variant ?? 'line';
+              if (variant === 'circle') {
+                return (
+                  <span
+                    key={`${pageKey}-sol-${idx}`}
+                    style={{
+                      left: `${ov.x * 100}%`,
+                      top: `${ov.y * 100}%`,
+                      fontSize: '1.35cqw',
+                      transform: 'translate(-10%, -52%)',
+                    }}
+                    className="absolute font-bold text-emerald-700 leading-none select-text"
+                  >
+                    {ov.text}
+                  </span>
+                );
+              }
+
+              if (variant === 'block') {
+                return (
+                  <div
+                    key={`${pageKey}-sol-${idx}`}
+                    style={{
+                      left: `${ov.x * 100}%`,
+                      top: `${ov.y * 100}%`,
+                      maxWidth: `${(ov.maxW ?? 0.68) * 100}%`,
+                      fontSize: '1.3cqw',
+                    }}
+                    className="absolute px-2 py-1.5 rounded-lg bg-emerald-50/92 border border-emerald-400/70 text-emerald-900 font-medium leading-[1.35] whitespace-pre-line shadow-2xs"
+                  >
+                    {ov.text}
+                  </div>
+                );
+              }
+
+              return (
                 <span
                   key={`${pageKey}-sol-${idx}`}
                   style={{
                     left: `${ov.x * 100}%`,
                     top: `${ov.y * 100}%`,
+                    maxWidth: `${(ov.maxW ?? 0.45) * 100}%`,
+                    fontSize: '1.32cqw',
+                    transform: 'translateY(-86%)',
                   }}
-                  className="absolute -translate-y-1/2 px-1.5 py-0.5 rounded bg-emerald-50/94 border border-emerald-400/80 text-emerald-900 text-[9px] sm:text-xs font-bold leading-tight shadow-2xs max-w-[68%]"
+                  className="absolute px-1 py-0 rounded-xs bg-emerald-50/82 text-emerald-800 font-semibold leading-[1.12] border-b border-emerald-500/70 break-normal"
                 >
                   {ov.text}
                 </span>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
+        )}
 
-          {/* High-DPI Stylus & Touch Drawing Canvas */}
-          <canvas
-            ref={canvasRef}
-            data-testid={`worksheet-canvas-${pageKey}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishStroke}
-            onPointerCancel={finishStroke}
-            style={{ touchAction: allowBrowserTouchPan ? 'pan-x pan-y' : 'none' }}
-            className={`absolute inset-0 w-full h-full z-10 ${
-              activeTool === 'pan'
-                ? 'cursor-grab'
-                : activeTool === 'text'
-                ? 'cursor-text'
-                : activeTool === 'eraser'
-                ? 'cursor-cell'
-                : 'cursor-crosshair'
-            }`}
-          />
+        {/* High-DPI Stylus Drawing Canvas (fingers pan & pinch-zoom when stylusOnlyMode is active) */}
+        <canvas
+          ref={canvasRef}
+          data-testid={`worksheet-canvas-${pageKey}`}
+          onTouchStart={handleTouchStart}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke}
+          style={{ touchAction: allowBrowserTouchPan ? 'pan-x pan-y' : 'none' }}
+          className={`absolute inset-0 w-full h-full z-10 ${
+            activeTool === 'pan'
+              ? 'cursor-grab active:cursor-grabbing'
+              : activeTool === 'text'
+              ? 'cursor-text'
+              : activeTool === 'eraser'
+              ? 'cursor-cell'
+              : 'cursor-crosshair'
+          }`}
+        />
 
           {/* Placed Typed Text Notes directly on the Sheet */}
           {annotations.textBoxes.map((box) => {
@@ -629,7 +682,6 @@ function ContinuousWorksheetPage({
               </div>
             );
           })}
-        </div>
       </div>
 
       {/* Collapsible / Toggled Full Musterlösung Card Directly Beneath Exercise Pages */}
@@ -679,13 +731,35 @@ export function WorksheetAnnotatorModule({
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].hex);
   const [highlighterColor, setHighlighterColor] = useState<string>(HIGHLIGHTER_COLORS[0].hex);
   const [penWidthRatio, setPenWidthRatio] = useState<number>(PEN_WIDTHS[1].ratio);
-  const [stylusOnlyMode, setStylusOnlyMode] = useState(false);
-  const [zoomIdx, setZoomIdx] = useState(0);
+  // Default TRUE: Stylus ('pen') & Mouse write, Finger ('touch') pans & pinch-zooms automatically
+  const [stylusOnlyMode, setStylusOnlyMode] = useState(true);
+  const [zoomPercent, setZoomPercent] = useState<number>(MIN_WORKSHEET_ZOOM);
   const [showSolutions, setShowSolutions] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const zoomPercentRef = useRef(zoomPercent);
+  zoomPercentRef.current = zoomPercent;
+
+  const pinchRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    anchorFracX: number;
+    anchorFracY: number;
+    clientMidX: number;
+    clientMidY: number;
+  } | null>(null);
+
+  const mousePanRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+  } | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
@@ -719,12 +793,103 @@ export function WorksheetAnnotatorModule({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFullscreen, onClose]);
 
+  // 2-Finger Pinch-to-Zoom + Ctrl/Trackpad Wheel Zoom on the PDF Viewport
+  useEffect(() => {
+    if (mode !== 'sheet' && mode !== 'extra') return;
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const t1 = e.touches[0] as Touch & { touchType?: string };
+        const t2 = e.touches[1] as Touch & { touchType?: string };
+        if (t1.touchType === 'stylus' || t2.touchType === 'stylus') return;
+
+        e.preventDefault();
+        const p1 = { x: t1.clientX, y: t1.clientY };
+        const p2 = { x: t2.clientX, y: t2.clientY };
+        const dist = getTouchDistance(p1, p2);
+        const mid = getTouchMidpoint(p1, p2);
+        const rect = viewport.getBoundingClientRect();
+        const contentW = Math.max(1, viewport.scrollWidth);
+        const contentH = Math.max(1, viewport.scrollHeight);
+
+        pinchRef.current = {
+          active: true,
+          startDist: dist,
+          startZoom: zoomPercentRef.current,
+          anchorFracX: (viewport.scrollLeft + (mid.x - rect.left)) / contentW,
+          anchorFracY: (viewport.scrollTop + (mid.y - rect.top)) / contentH,
+          clientMidX: mid.x - rect.left,
+          clientMidY: mid.y - rect.top,
+        };
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const pinch = pinchRef.current;
+      if (!pinch?.active || e.touches.length < 2) return;
+      e.preventDefault();
+
+      const p1 = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      const p2 = { x: e.touches[1].clientX, y: e.touches[1].clientY };
+      const currDist = getTouchDistance(p1, p2);
+      const currMid = getTouchMidpoint(p1, p2);
+      const rect = viewport.getBoundingClientRect();
+      const nextZoom = calculatePinchZoomPercent(
+        pinch.startDist,
+        currDist,
+        pinch.startZoom,
+        MIN_WORKSHEET_ZOOM,
+        MAX_WORKSHEET_ZOOM
+      );
+
+      setZoomPercent(nextZoom);
+
+      window.requestAnimationFrame(() => {
+        if (!scrollViewportRef.current) return;
+        const vp = scrollViewportRef.current;
+        const targetScrollX = pinch.anchorFracX * vp.scrollWidth - (currMid.x - rect.left);
+        const targetScrollY = pinch.anchorFracY * vp.scrollHeight - (currMid.y - rect.top);
+        vp.scrollLeft = Math.max(0, targetScrollX);
+        vp.scrollTop = Math.max(0, targetScrollY);
+      });
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && pinchRef.current) {
+        pinchRef.current = null;
+      }
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 12 : -12;
+        setZoomPercent((prev) => clampZoomPercent(prev + delta, MIN_WORKSHEET_ZOOM, MAX_WORKSHEET_ZOOM));
+      }
+    };
+
+    viewport.addEventListener('touchstart', handleTouchStart, { passive: false });
+    viewport.addEventListener('touchmove', handleTouchMove, { passive: false });
+    viewport.addEventListener('touchend', handleTouchEnd);
+    viewport.addEventListener('touchcancel', handleTouchEnd);
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      viewport.removeEventListener('touchstart', handleTouchStart);
+      viewport.removeEventListener('touchmove', handleTouchMove);
+      viewport.removeEventListener('touchend', handleTouchEnd);
+      viewport.removeEventListener('touchcancel', handleTouchEnd);
+      viewport.removeEventListener('wheel', handleWheel);
+    };
+  }, [mode]);
+
   // Automatically track which page is in view as the user scrolls down continuously
   useEffect(() => {
     if (mode !== 'sheet' && mode !== 'extra') return;
     if (typeof IntersectionObserver === 'undefined') return;
 
-    const rootEl = rootRef.current;
+    const rootEl = scrollViewportRef.current;
     const obs = new IntersectionObserver(
       (entries) => {
         let bestPage: number | null = null;
@@ -773,7 +938,6 @@ export function WorksheetAnnotatorModule({
 
   if (!worksheet) return null;
 
-  const zoomPercent = ZOOM_STEPS[zoomIdx];
   const registerPageRef = (pageNumber: number, el: HTMLDivElement | null) => {
     pageRefs.current[pageNumber] = el;
   };
@@ -793,19 +957,31 @@ export function WorksheetAnnotatorModule({
     }));
   };
 
+  const stepZoom = (dir: 1 | -1) => {
+    if (dir === 1) {
+      const next = ZOOM_STEP_BUTTONS.find((z) => z > zoomPercent) ?? MAX_WORKSHEET_ZOOM;
+      setZoomPercent(next);
+    } else {
+      const prev =
+        [...ZOOM_STEP_BUTTONS].reverse().find((z) => z < zoomPercent) ?? MIN_WORKSHEET_ZOOM;
+      setZoomPercent(prev);
+    }
+  };
+
   const showDocumentView = mode === 'sheet' || mode === 'extra';
 
   return (
     <div
       ref={rootRef}
       data-fullscreen={isFullscreen ? 'true' : 'false'}
-      className="fixed inset-0 z-50 bg-[#eef3f2] overflow-y-auto overflow-x-hidden overscroll-contain"
+      data-stylus-only={stylusOnlyMode ? 'true' : 'false'}
+      className="fixed inset-0 z-50 bg-[#eef3f2] flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={test.title}
     >
       {/* Ultra-Clean Top Reader Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
+      <header className="shrink-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         <div
           className={`${
             isFullscreen ? 'max-w-none px-2.5 sm:px-5' : 'max-w-7xl mx-auto px-2.5 sm:px-5'
@@ -934,26 +1110,66 @@ export function WorksheetAnnotatorModule({
 
       {/* MAIN CONTENT */}
       {mode === 'exercises' ? (
-        <main className="max-w-5xl mx-auto px-3 sm:px-6 pt-4 pb-16">
-          <WorksheetMobileExercises
-            testId={test.id}
-            worksheet={worksheet}
-            onOpenPageInAnnotator={scrollToPage}
-          />
+        <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-4 pb-16">
+          <div className="max-w-5xl mx-auto">
+            <WorksheetMobileExercises
+              testId={test.id}
+              worksheet={worksheet}
+              onOpenPageInAnnotator={scrollToPage}
+            />
+          </div>
         </main>
       ) : (
         <main
-          className={`${
-            isFullscreen ? 'max-w-none px-2 sm:px-5' : 'max-w-7xl mx-auto px-2 sm:px-5'
-          } pt-3 sm:pt-5 pb-16`}
+          className={`flex-1 min-h-0 flex items-stretch gap-1.5 sm:gap-4 ${
+            isFullscreen ? 'max-w-none px-1.5 sm:px-4' : 'max-w-7xl w-full mx-auto px-1.5 sm:px-5'
+          } pt-2 sm:pt-4 pb-2`}
         >
-          {/* PDF Pages Stream (Left/Center) + Sticky Pen Rail on the Side (Right) */}
-          <div className="flex items-start gap-2 sm:gap-5">
+          {/* Unified 2D Scroll & 2-Finger Pinch-Zoom PDF Viewport */}
+          <div
+            ref={scrollViewportRef}
+            data-testid="pdf-scroll-viewport"
+            onPointerDown={(e) => {
+              if (activeTool !== 'pan' || e.pointerType === 'touch') return;
+              const vp = scrollViewportRef.current;
+              if (!vp) return;
+              mousePanRef.current = {
+                active: true,
+                startX: e.clientX,
+                startY: e.clientY,
+                startScrollLeft: vp.scrollLeft,
+                startScrollTop: vp.scrollTop,
+              };
+            }}
+            onPointerMove={(e) => {
+              const pan = mousePanRef.current;
+              const vp = scrollViewportRef.current;
+              if (!pan?.active || !vp) return;
+              vp.scrollLeft = pan.startScrollLeft - (e.clientX - pan.startX);
+              vp.scrollTop = pan.startScrollTop - (e.clientY - pan.startY);
+            }}
+            onPointerUp={() => {
+              mousePanRef.current = null;
+            }}
+            onPointerCancel={() => {
+              mousePanRef.current = null;
+            }}
+            style={{ touchAction: 'pan-x pan-y' }}
+            className="flex-1 min-w-0 min-h-0 overflow-auto overscroll-contain rounded-2xl pr-1 pb-12"
+          >
             {/* Continuous Vertically Scrollable 1:1 PDF Pages 1..8 + Separate Sheet */}
             <div
               data-testid="pdf-continuous-stream"
-              className={`flex-1 min-w-0 space-y-6 sm:space-y-8 ${
-                isFullscreen ? 'max-w-5xl mx-auto' : 'max-w-4xl mx-auto'
+              style={{
+                width: `${zoomPercent}%`,
+                minWidth: zoomPercent > 100 ? `${zoomPercent}%` : '100%',
+              }}
+              className={`space-y-6 sm:space-y-8 ${
+                zoomPercent <= 100
+                  ? isFullscreen
+                    ? 'max-w-5xl mx-auto'
+                    : 'max-w-4xl mx-auto'
+                  : ''
               }`}
             >
               {worksheet.pages.map((page) => (
@@ -1005,7 +1221,7 @@ export function WorksheetAnnotatorModule({
                 {showSolutions && (
                   <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs sm:text-sm text-emerald-950 whitespace-pre-line leading-relaxed">
                     <strong className="block mb-1 text-emerald-900">
-                      Musterlösung · Zusatzblatt (Bar Chart 3 complete answer):
+                      Ausführliche Musterlösung · Zusatzblatt (Bar Chart 3 komplettes Beispiel):
                     </strong>
                     {worksheet.separateSheetSampleAnswer}
                   </div>
@@ -1016,13 +1232,14 @@ export function WorksheetAnnotatorModule({
                 {worksheet.sourceCredit}
               </p>
             </div>
+          </div>
 
-            {/* Sticky Side Pen & Tool Rail ("auf der Seite die Stifte") */}
-            <aside
-              aria-label="Stifte und Werkzeuge"
-              data-testid="side-pen-rail"
-              className="sticky top-14 sm:top-18 z-20 shrink-0 w-12 sm:w-14 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-md p-1.5 flex flex-col items-center gap-1.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto no-scrollbar"
-            >
+          {/* Sticky Side Pen & Tool Rail (bleibt beim Zoomen & Scrollen immer auf 100% Größe rechts) */}
+          <aside
+            aria-label="Stifte und Werkzeuge"
+            data-testid="side-pen-rail"
+            className="shrink-0 self-start z-20 w-12 sm:w-14 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-md p-1.5 flex flex-col items-center gap-1.5 max-h-full overflow-y-auto no-scrollbar"
+          >
               {(
                 [
                   { id: 'pen', label: 'Stift', icon: Pen },
@@ -1120,43 +1337,57 @@ export function WorksheetAnnotatorModule({
 
               <div className="w-7 h-px bg-slate-200 my-0.5 shrink-0" />
 
-              {/* Palm Rejection ("Nur Stift") */}
+              {/* Stylus vs. Finger Mode Switch (Default AN: Stift schreibt, Finger verschiebt & zoomt) */}
               <button
                 type="button"
                 aria-pressed={stylusOnlyMode}
-                aria-label={stylusOnlyMode ? 'Nur Stift aktiv (Palm-Schutz)' : 'Nur Stift einschalten'}
-                title={stylusOnlyMode ? 'Nur Stift: AN (Finger scrollt)' : 'Nur Stift: AUS (Finger & Stift malen)'}
+                aria-label={
+                  stylusOnlyMode
+                    ? 'Stift-Modus aktiv: Stift schreibt, Finger verschiebt und zoomt'
+                    : 'Finger-Malen aktiv: Finger und Stift schreiben'
+                }
+                title={
+                  stylusOnlyMode
+                    ? 'Stift schreibt · Finger verschiebt & zoomt (Tippen für Finger-Malen)'
+                    : 'Finger & Stift malen (Tippen für Stift-Schutz)'
+                }
                 onClick={() => setStylusOnlyMode((v) => !v)}
                 className={`w-9 sm:w-10 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9px] font-extrabold cursor-pointer transition-colors shrink-0 border ${
                   stylusOnlyMode
                     ? 'bg-[#0b2545] text-emerald-300 border-[#0b2545]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-[#0d9488]'
+                    : 'bg-amber-50 text-amber-800 border-amber-300 hover:border-[#0d9488]'
                 }`}
               >
                 <Pen className="w-3.5 h-3.5" />
-                <span>Stift</span>
+                <span>{stylusOnlyMode ? 'Stift' : 'Finger'}</span>
               </button>
 
-              {/* Zoom + / - */}
+              {/* Zoom + / - (or 2-Finger Pinch-Zoom) */}
               <button
                 type="button"
                 aria-label="Hineinzoomen"
                 title={`Zoom (${zoomPercent}%)`}
-                onClick={() => setZoomIdx((i) => Math.min(ZOOM_STEPS.length - 1, i + 1))}
-                disabled={zoomIdx === ZOOM_STEPS.length - 1}
+                onClick={() => stepZoom(1)}
+                disabled={zoomPercent >= MAX_WORKSHEET_ZOOM}
                 className="w-9 h-8 rounded-lg flex items-center justify-center bg-slate-50 text-[#0b2545] hover:bg-slate-100 disabled:opacity-35 cursor-pointer shrink-0"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
-              <span className="text-[10px] font-mono font-bold text-slate-600 tabular-nums">
+              <button
+                type="button"
+                title="Zoom auf 100% zurücksetzen"
+                aria-label="Zoom zurücksetzen"
+                onClick={() => setZoomPercent(MIN_WORKSHEET_ZOOM)}
+                className="text-[10px] font-mono font-bold text-slate-600 tabular-nums hover:text-[#0d9488] cursor-pointer"
+              >
                 {zoomPercent}%
-              </span>
+              </button>
               <button
                 type="button"
                 aria-label="Herauszoomen"
                 title="Herauszoomen"
-                onClick={() => setZoomIdx((i) => Math.max(0, i - 1))}
-                disabled={zoomIdx === 0}
+                onClick={() => stepZoom(-1)}
+                disabled={zoomPercent <= MIN_WORKSHEET_ZOOM}
                 className="w-9 h-8 rounded-lg flex items-center justify-center bg-slate-50 text-[#0b2545] hover:bg-slate-100 disabled:opacity-35 cursor-pointer shrink-0"
               >
                 <ZoomOut className="w-4 h-4" />
@@ -1173,7 +1404,6 @@ export function WorksheetAnnotatorModule({
                 <Undo2 className="w-4 h-4" />
               </button>
             </aside>
-          </div>
         </main>
       )}
     </div>

@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  calculatePinchZoomPercent,
+  clampZoomPercent,
   computeStrokeWidthPx,
   doesEraserHitStroke,
+  getTouchDistance,
+  getTouchMidpoint,
   isBarChart2OrderCorrect,
   isWorksheetAnswerMatch,
   normalizePagePoint,
@@ -25,6 +29,16 @@ describe('worksheetEngine (Stylus, Touch & Mobile Answer Logic)', () => {
     assert.equal(shouldAcceptPointerStroke('mouse', true), true);
     assert.equal(shouldAcceptPointerStroke('touch', true), false);
     assert.equal(shouldAcceptPointerStroke('touch', false), true);
+  });
+
+  it('computes 2-finger pinch zoom and clamps within [100..260]', () => {
+    assert.equal(clampZoomPercent(50), 100);
+    assert.equal(clampZoomPercent(340), 260);
+    assert.equal(getTouchDistance({ x: 0, y: 0 }, { x: 30, y: 40 }), 50);
+    assert.deepEqual(getTouchMidpoint({ x: 10, y: 20 }, { x: 50, y: 80 }), { x: 30, y: 50 });
+    assert.equal(calculatePinchZoomPercent(100, 150, 100), 150);
+    assert.equal(calculatePinchZoomPercent(100, 300, 120), 260);
+    assert.equal(calculatePinchZoomPercent(100, 40, 120), 100);
   });
 
   it('clamps normalized coordinates to [0..1] across zoom viewports', () => {

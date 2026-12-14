@@ -16,6 +16,46 @@ export function shouldAcceptPointerStroke(
   return pointerType === 'pen' || pointerType === 'mouse';
 }
 
+export const MIN_WORKSHEET_ZOOM = 100;
+export const MAX_WORKSHEET_ZOOM = 260;
+
+export function clampZoomPercent(
+  zoom: number,
+  minZoom = MIN_WORKSHEET_ZOOM,
+  maxZoom = MAX_WORKSHEET_ZOOM
+): number {
+  if (!Number.isFinite(zoom)) return minZoom;
+  return Math.min(maxZoom, Math.max(minZoom, Math.round(zoom)));
+}
+
+export function getTouchDistance(
+  p1: { x: number; y: number },
+  p2: { x: number; y: number }
+): number {
+  return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+}
+
+export function getTouchMidpoint(
+  p1: { x: number; y: number },
+  p2: { x: number; y: number }
+): { x: number; y: number } {
+  return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+}
+
+export function calculatePinchZoomPercent(
+  startDistancePx: number,
+  currentDistancePx: number,
+  startZoomPercent: number,
+  minZoom = MIN_WORKSHEET_ZOOM,
+  maxZoom = MAX_WORKSHEET_ZOOM
+): number {
+  if (!Number.isFinite(startDistancePx) || startDistancePx <= 5) {
+    return clampZoomPercent(startZoomPercent, minZoom, maxZoom);
+  }
+  const ratio = Math.max(0.25, currentDistancePx / startDistancePx);
+  return clampZoomPercent(startZoomPercent * ratio, minZoom, maxZoom);
+}
+
 /**
  * Clamps a raw pointer coordinate relative to a canvas rect into normalized [0..1]
  * page coordinates so ink strokes stay 1:1 aligned across zoom levels & devices.
