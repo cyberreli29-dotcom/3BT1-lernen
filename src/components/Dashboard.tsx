@@ -43,6 +43,8 @@ import { ChatView } from './ChatView';
 import { DonateView } from './DonateView';
 import { InboxView } from './InboxView';
 import { MascotAvatar } from './MascotAvatar';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
+import { PlayerTitleBadge } from './PlayerTitleBadge';
 import { ProfileView } from './ProfileView';
 import { TestDetailModal } from './TestDetailModal';
 import { TestsView } from './TestsView';
@@ -50,6 +52,8 @@ import { TourOverlay } from './TourOverlay';
 import { UsersAdminView } from './UsersAdminView';
 import { BioFlyGameModal } from './game/BioFlyGameModal';
 import type { StudioStepId } from './studio/LearningUnitStudio';
+import { safeGetLocal, safeSetLocal } from '../utils/storage';
+import { preloadLoadingBackdrops } from '../game/spriteLoader';
 
 const DASH_TOUR_SEEN_PREFIX = '3bt1_tour_dash_seen_';
 
@@ -77,14 +81,22 @@ export function Dashboard() {
   const [tourActive, setTourActive] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
   const [gameInitialUnitId, setGameInitialUnitId] = useState<string>('all');
+  const [gameOpenLeaderboard, setGameOpenLeaderboard] = useState(false);
 
   const handleSelectTest = useCallback((test: TestItem, initialStep?: StudioStepId) => {
-    setSelectedTestStep(initialStep || 'media');
+    const hasMedia =
+      !test.unit ||
+      (!test.unit.hideMedia &&
+        (test.unit.slides.length > 0 ||
+          Boolean(test.unit.audioUrl) ||
+          Boolean(test.unit.videoUrl)));
+    setSelectedTestStep(initialStep || (hasMedia ? 'media' : 'summary'));
     setSelectedTest(test);
   }, []);
 
-  const handleLaunchGame = useCallback((unitId?: string) => {
+  const handleLaunchGame = useCallback((unitId?: string, openLeaderboard = false) => {
     setGameInitialUnitId(unitId || 'all');
+    setGameOpenLeaderboard(Boolean(openLeaderboard));
     setGameOpen(true);
   }, []);
 
@@ -151,6 +163,7 @@ export function Dashboard() {
   }, [isAdmin, user]);
 
   useEffect(() => {
+    preloadLoadingBackdrops();
     void loadTests();
     void loadDonations();
     if (isAdmin && user) {
@@ -176,7 +189,7 @@ export function Dashboard() {
 
     const tourKeyId = user?.uid || 'early-access';
     const seenKey = `${DASH_TOUR_SEEN_PREFIX}${tourKeyId}`;
-    if (localStorage.getItem(seenKey) === '1') return;
+    if (safeGetLocal(seenKey) === '1') return;
 
     const frame = window.requestAnimationFrame(() => {
       setTourActive(true);
@@ -287,7 +300,7 @@ export function Dashboard() {
 
   const closeDashboardTour = () => {
     const tourKeyId = user?.uid || 'early-access';
-    localStorage.setItem(`${DASH_TOUR_SEEN_PREFIX}${tourKeyId}`, '1');
+    safeSetLocal(`${DASH_TOUR_SEEN_PREFIX}${tourKeyId}`, '1');
     setTourActive(false);
   };
 
@@ -440,6 +453,8 @@ export function Dashboard() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <PWAInstallButton compact />
+
             <button
               type="button"
               id="mascot-nav-btn"
@@ -468,13 +483,12 @@ export function Dashboard() {
                 {profile.username}
               </span>
               {profile.titleText && (
-                <span
-                  className={`hidden md:inline-flex player-title ${
-                    profile.titleGlow || 'glow-cyber'
-                  }`}
-                >
-                  {profile.titleText}
-                </span>
+                <PlayerTitleBadge
+                  text={profile.titleText}
+                  glow={profile.titleGlow || 'glow-cyber'}
+                  size="sm"
+                  className="hidden md:inline-flex"
+                />
               )}
             </button>
 
@@ -782,14 +796,17 @@ export function Dashboard() {
         test={selectedTest}
         initialStep={selectedTestStep}
         onClose={() => setSelectedTest(null)}
-        onLaunchGame={handleLaunchGame}
+        onLaunchGame={(unitId) => handleLaunchGame(unitId)}
       />
 
       <BioFlyGameModal
         open={gameOpen}
         tests={tests}
         initialUnitId={gameInitialUnitId}
-        onClose={() => setGameOpen(false)}
+        onClose={() => {
+          setGameOpen(false);
+          setGameOpenLeaderboard(false);
+        }}
       />
 
       {lightboxSrc && (
@@ -826,6 +843,8 @@ export function Dashboard() {
           if (step.view) setActiveView(step.view);
         }}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

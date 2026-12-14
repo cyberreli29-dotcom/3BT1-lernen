@@ -17,7 +17,9 @@ export type GlowStyleId =
   | 'glow-gold'
   | 'glow-holo'
   | 'glow-plasma'
-  | 'glow-vip';
+  | 'glow-vip'
+  | 'glow-royal-ruby'
+  | 'glow-cyber-creator';
 
 export type AvatarMode = 'custom' | 'portrait';
 
@@ -63,6 +65,36 @@ export interface PublicProfile extends AvatarConfig {
   completedItems?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type GameLeaderboardCategoryId =
+  | 'all'
+  | 'anatomie-knochen-1'
+  | 'anatomie-bindegewebe-2'
+  | 'anatomie-gefaesssystem-3'
+  | 'physik-schwingungen-1';
+
+export interface GameLeaderboardEntry extends AvatarConfig {
+  id: string;
+  uid: string;
+  categoryId: GameLeaderboardCategoryId;
+  bestScore: number;
+  username: string;
+  titleText: string;
+  titleGlow: GlowStyleId;
+  isAdmin: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  updatedAtMs?: number;
+}
+
+export interface PublicProfileModalTarget extends AvatarConfig {
+  uid: string;
+  authorName: string;
+  authorTitle: string;
+  authorTitleGlow: GlowStyleId;
+  authorIsAdmin: boolean;
+  localProfileFallback?: PublicProfile;
 }
 
 export type ModerationStatus = 'active' | 'timeout' | 'banned';
@@ -165,11 +197,37 @@ export interface FlashcardDeck {
   cards: FlashcardItem[];
 }
 
+export interface SummaryChapterImage {
+  url: string;
+  alt: string;
+  caption: string;
+}
+
+export type SummaryVisualWidget =
+  | 'bone_bkb_ksmk'
+  | 'bone_types_matrix'
+  | 'ct_steel_concrete'
+  | 'ct_tissue_matrix'
+  | 'vascular_mechanisms'
+  | 'vascular_capillaries'
+  | 'vascular_matrix'
+  | 'phys_pendulum_intro'
+  | 'phys_freq_calculator'
+  | 'phys_types_compare'
+  | 'phys_harmonic_sine_lab'
+  | 'phys_spring_pendulum_lab'
+  | 'phys_thread_pendulum_lab'
+  | 'phys_spring_thread_labs'
+  | 'phys_wave_lab'
+  | 'phys_formulas_and_quiz';
+
 export interface SummarySection {
   id: string;
   number: string;
   title: string;
   lead: string;
+  images?: SummaryChapterImage[];
+  visualWidget?: SummaryVisualWidget;
   keyPoints: {
     term: string;
     detail: string;
@@ -212,8 +270,11 @@ export interface OpenQuestionKeyword {
   points: number;
 }
 
+export type OpenQuestionSection = 'rechnungen' | 'theorie' | 'beispiele';
+
 export interface OpenQuestion {
   id: string;
+  section?: OpenQuestionSection;
   prompt: string;
   sampleAnswer: string;
   keywords: OpenQuestionKeyword[];
@@ -226,7 +287,13 @@ export type DiagramKind =
   | 'bone_types'
   | 'connective_classification'
   | 'cartilage_types'
-  | 'connective_fibers';
+  | 'connective_fibers'
+  | 'circulation_vasa'
+  | 'vessel_layers'
+  | 'capillary_types'
+  | 'oscillation_pendulum'
+  | 'oscillation_sine_curve'
+  | 'oscillation_pendulum_types';
 
 export interface DiagramPin {
   id: string;
@@ -260,6 +327,7 @@ export interface PracticeTestVariant {
   title: string;
   subtitle: string;
   estimatedMinutes: number;
+  mode?: 'standard' | 'open_sections';
   singleChoice: SingleChoiceQuestion[];
   multipleAnswer: MultipleAnswerQuestion[];
   openQuestions: OpenQuestion[];
@@ -280,12 +348,14 @@ export interface PracticeAttemptRecord {
 
 export interface LearningUnitContent {
   unitCode: string;
-  summaryKind?: 'bone' | 'connective_tissue';
+  summaryKind?: 'bone' | 'connective_tissue' | 'vascular' | 'physics_oscillations';
   summaryTitle?: string;
   summaryBadge?: string;
   heroImageUrl?: string;
   heroImageAlt?: string;
   quickTileSummarySubtitle?: string;
+  hideMedia?: boolean;
+  hideFlashcards?: boolean;
   audioUrl: string;
   audioTitle: string;
   audioDurationLabel: string;

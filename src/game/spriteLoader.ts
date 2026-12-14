@@ -195,6 +195,13 @@ function createFallbackSprite(color: string, label: string): SpriteAsset {
   return { canvas: c, width: 128, height: 128 };
 }
 
+export function preloadLoadingBackdrops(): void {
+  if (typeof Image === 'undefined') return;
+  void loadImageElement(GAME_ART_ASSETS.loadingLandscape).catch(() => {});
+  void loadImageElement(GAME_ART_ASSETS.loadingPortrait).catch(() => {});
+  void loadImageElement(GAME_ART_ASSETS.iconSquare).catch(() => {});
+}
+
 export async function preloadAllGameSprites(
   onProgress: (percent: number) => void
 ): Promise<LoadedSprites> {
@@ -245,9 +252,7 @@ export async function preloadAllGameSprites(
   ];
 
   // Also warm up loading backdrops + icons in browser cache silently
-  void loadImageElement(GAME_ART_ASSETS.loadingLandscape).catch(() => {});
-  void loadImageElement(GAME_ART_ASSETS.loadingPortrait).catch(() => {});
-  void loadImageElement(GAME_ART_ASSETS.iconSquare).catch(() => {});
+  preloadLoadingBackdrops();
 
   const result: Partial<LoadedSprites> = {};
   let completed = 0;
