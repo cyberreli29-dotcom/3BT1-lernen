@@ -374,6 +374,89 @@ export interface LearningUnitContent {
   sourceNote: string;
 }
 
+export interface WorksheetPageDef {
+  pageNumber: number;
+  printPageNumber: number;
+  title: string;
+  subtitle: string;
+  sectionTag: string;
+  imageUrl: string;
+  aspectRatio: number;
+  hasExercises?: boolean;
+}
+
+export interface WorksheetGapQuestion {
+  id: string;
+  pageNumber: number;
+  label: string;
+  prompt: string;
+  placeholder: string;
+  acceptedAnswers: string[];
+  sampleAnswer: string;
+  multiline?: boolean;
+}
+
+export interface WorksheetChoiceQuestion {
+  id: string;
+  pageNumber: number;
+  label: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface WorksheetWordBankGap {
+  id: string;
+  prefix: string;
+  suffix: string;
+  options: string[];
+  correctAnswer: string;
+}
+
+export interface WorksheetPageExercises {
+  pageNumber: number;
+  stepTitle: string;
+  intro: string;
+  referenceImageUrl?: string;
+  referenceLabel?: string;
+}
+
+export interface InteractiveWorksheetContent {
+  worksheetCode: string;
+  pdfUrl: string;
+  heroImageUrl: string;
+  heroImageAlt: string;
+  sourceCredit: string;
+  pages: WorksheetPageDef[];
+  separateSheetPrompt: string;
+  separateSheetTip: string;
+  separateSheetSampleAnswer: string;
+}
+
+export interface WorksheetStrokePoint {
+  x: number;
+  y: number;
+  p: number;
+}
+
+export interface WorksheetStroke {
+  id: string;
+  tool: 'pen' | 'highlighter';
+  color: string;
+  widthRatio: number;
+  points: WorksheetStrokePoint[];
+}
+
+export interface WorksheetTextBox {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSizeRatio: number;
+}
+
 export interface TestItem {
   id: string;
   title: string;
@@ -388,6 +471,8 @@ export interface TestItem {
   createdAt?: unknown;
   updatedAt?: unknown;
   unit?: LearningUnitContent;
+  worksheet?: InteractiveWorksheetContent;
 }
+
 
 

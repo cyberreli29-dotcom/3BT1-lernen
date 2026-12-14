@@ -3,10 +3,14 @@ import {
   ArrowRight,
   BookOpen,
   ClipboardCheck,
+  Download,
+  FileText,
   Gamepad2,
   Headphones,
+  Keyboard,
   Layers,
   Network,
+  Pen,
   Trophy,
 } from 'lucide-react';
 import { SUBJECTS, SUBJECT_MAP } from '../constants/subjects';
@@ -496,6 +500,217 @@ export function TestsView({
                           className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0b2545] hover:bg-[#133868] text-white text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap"
                         >
                           <span>Lernstudio öffnen</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+
+            /* Interactive 1:1 PDF Worksheet Card (Tablet Stylus + Mobile Exercises) */
+            if (test.worksheet) {
+              const ws = test.worksheet;
+              const wsCounts = `${ws.pages.length} Seiten 1:1 · Stift & Handy-Eingabe`;
+              const wsHeroFailed = Boolean(heroImgFailedById[test.id]);
+              const wsQuickTiles: {
+                step: StudioStepId;
+                title: string;
+                subtitle: string;
+                icon: React.ComponentType<{ className?: string }>;
+              }[] = [
+                {
+                  step: 'summary',
+                  title: '1:1 Blatt',
+                  subtitle: 'Stift, Marker & Text',
+                  icon: Pen,
+                },
+                {
+                  step: 'practice',
+                  title: 'Eintippen',
+                  subtitle: 'Alle Aufgaben 1:1',
+                  icon: Keyboard,
+                },
+                {
+                  step: 'mindmap',
+                  title: 'Zusatzblatt',
+                  subtitle: 'Bar Chart 3 (Liniert)',
+                  icon: FileText,
+                },
+              ];
+
+              return (
+                <article
+                  key={test.id}
+                  className="md:col-span-2 lg:col-span-3 bg-white rounded-3xl border border-[#d8e6df] shadow-sm overflow-hidden transition-all"
+                >
+                  {/* Mobile Showcase Button + Quick Mode Bar */}
+                  <div className="md:hidden">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTest(test, 'summary')}
+                      aria-label={`${test.title} öffnen`}
+                      className="relative block w-full aspect-[16/10] bg-[#f1f5f9] overflow-hidden group cursor-pointer text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-[#0d9488]/40"
+                    >
+                      {!wsHeroFailed ? (
+                        <img
+                          src={ws.heroImageUrl}
+                          alt={ws.heroImageAlt}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setHeroImgFailedById((prev) => ({
+                              ...prev,
+                              [test.id]: true,
+                            }))
+                          }
+                          className="w-full h-full object-cover object-top group-active:scale-[1.02] transition-transform duration-200"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-[#0b2545] to-[#0d9488] flex flex-col items-center justify-center p-6 text-white">
+                          <FileText className="w-10 h-10 opacity-90 mb-2" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b2545]/92 via-[#0b2545]/35 to-transparent" />
+                      <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-[#0b2545]/82 backdrop-blur-xs text-[11px] font-semibold text-emerald-300">
+                          {ws.worksheetCode}
+                        </span>
+                      </div>
+                      <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-3 text-white">
+                        <div className="min-w-0">
+                          <h3 className="font-display text-lg font-bold leading-snug text-balance">
+                            {test.title}
+                          </h3>
+                          <p className="font-mono text-[11px] text-white/85 tabular-nums mt-0.5">
+                            {wsCounts}
+                          </p>
+                        </div>
+                        <span className="w-9 h-9 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center shrink-0">
+                          <ArrowRight className="w-4 h-4 text-white" />
+                        </span>
+                      </div>
+                    </button>
+                    <div className="p-2.5 bg-slate-50 border-t border-slate-100 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSelectTest(test, 'summary')}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 rounded-xl bg-[#0b2545] text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Pen className="w-3.5 h-3.5" />
+                        <span>1:1 Blatt (Stift)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTest(test, 'practice')}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 rounded-xl bg-white border border-slate-200 text-[#0b2545] text-xs font-bold cursor-pointer"
+                      >
+                        <Keyboard className="w-3.5 h-3.5 text-[#0d9488]" />
+                        <span>Handy-Aufgaben</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tablet / Desktop Full Showcase */}
+                  <div className="hidden md:grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTest(test, 'summary')}
+                      aria-label={`${test.title} öffnen`}
+                      className="lg:col-span-5 relative min-h-[240px] lg:min-h-full bg-[#f1f5f9] overflow-hidden group cursor-pointer text-left"
+                    >
+                      {!wsHeroFailed ? (
+                        <img
+                          src={ws.heroImageUrl}
+                          alt={ws.heroImageAlt}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setHeroImgFailedById((prev) => ({
+                              ...prev,
+                              [test.id]: true,
+                            }))
+                          }
+                          className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full min-h-[240px] bg-gradient-to-br from-[#0b2545] to-[#0d9488] flex flex-col items-center justify-center p-6 text-white">
+                          <FileText className="w-12 h-12 opacity-90 mb-2" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b2545]/88 via-[#0b2545]/20 to-transparent" />
+                      <div className="absolute bottom-4 left-4 right-4 text-white">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+                          <span>{meta?.label || test.subject}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{test.date}</span>
+                        </div>
+                        <div className="font-mono text-xs text-white/90 tabular-nums mt-0.5">
+                          {wsCounts}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="lg:col-span-7 p-5 sm:p-7 flex flex-col justify-between gap-5">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1.5">
+                          <span className="text-[#0d9488]">
+                            {meta?.label || test.subject}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{ws.worksheetCode}</span>
+                        </div>
+
+                        <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#0b2545] text-balance leading-tight">
+                          {test.title}
+                        </h3>
+
+                        <p className="text-sm text-slate-600 leading-relaxed mt-2 max-w-2xl">
+                          {test.desc}
+                        </p>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mt-5">
+                          {wsQuickTiles.map((tile) => {
+                            const Icon = tile.icon;
+                            return (
+                              <button
+                                key={tile.step}
+                                type="button"
+                                onClick={() => onSelectTest(test, tile.step)}
+                                className="flex items-center gap-3 p-3.5 min-h-[56px] rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50/60 hover:border-[#0d9488] text-left transition-colors cursor-pointer group"
+                              >
+                                <span className="w-10 h-10 rounded-xl bg-white border border-slate-200 group-hover:border-[#0d9488] flex items-center justify-center text-[#0d9488] shrink-0">
+                                  <Icon className="w-5 h-5" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block font-display text-sm font-bold text-[#0b2545] truncate">
+                                    {tile.title}
+                                  </span>
+                                  <span className="block text-xs text-slate-500 truncate">
+                                    {tile.subtitle}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <a
+                          href={ws.pdfUrl}
+                          download="Bar_Charts_Describing_and_analysing_statistics.pdf"
+                          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-[#0b2545] whitespace-nowrap"
+                        >
+                          <Download className="w-4 h-4 text-[#0d9488]" />
+                          <span>Original-PDF herunterladen</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() => onSelectTest(test, 'summary')}
+                          className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0b2545] hover:bg-[#133868] text-white text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          <span>1:1 Arbeitsblatt öffnen</span>
                           <ArrowRight className="w-4 h-4" />
                         </button>
                       </div>

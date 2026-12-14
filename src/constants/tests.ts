@@ -3,6 +3,7 @@ import { BONE_LEARNING_UNIT } from './boneUnitData';
 import { BINDEGEWEBE_LEARNING_UNIT } from './connectiveTissueUnitData';
 import { VASCULAR_LEARNING_UNIT } from './vascularUnitData';
 import { PHYSICS_OSCILLATION_LEARNING_UNIT } from './physicsOscillationUnitData';
+import { ENGLISH_BAR_CHARTS_TEST } from './englishBarChartsUnitData';
 
 /**
  * Kuratierte Klassen-Tests & Lerneinheiten für 3BT1.
@@ -60,4 +61,6 @@ export const CURATED_TESTS: TestItem[] = [
     authorUid: 'curated',
     unit: PHYSICS_OSCILLATION_LEARNING_UNIT,
   },
+  ENGLISH_BAR_CHARTS_TEST,
 ];
+
