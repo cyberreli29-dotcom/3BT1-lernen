@@ -1,6 +1,6 @@
 import type { GlowStyleId, SubjectId } from '../types';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'gaylordgladiaor@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'cyber.reli29@gmail.com';
 
 export interface SubjectMeta {
   id: SubjectId;

@@ -28,7 +28,7 @@ const ROOT_DIR = process.cwd();
 const AUDIO_DIR = path.resolve(ROOT_DIR, 'public', 'assets', 'audio');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const UPLOAD_TMP_ROOT = path.resolve(os.tmpdir(), '3bt1-audio-uploads');
-const BOOTSTRAPPED_ADMIN_EMAIL = 'gaylordgladiaor@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAIL = 'cyber.reli29@gmail.com';
 const STALE_UPLOAD_MS = 30 * 60 * 1000;
 
 interface FirebaseAppletConfig {
