@@ -5,6 +5,7 @@ import {
   LogOut,
   MessageCircle,
   Send,
+  Upload,
   UserCheck,
   Users,
   X,
@@ -37,6 +38,7 @@ import type {
   TestItem,
   TourStep,
 } from '../types';
+import { AdminMediaHubView } from './AdminMediaHubView';
 import { AvatarCanvas } from './AvatarCanvas';
 import { BrandLogo } from './BrandLogo';
 import { ChatView } from './ChatView';
@@ -52,13 +54,26 @@ import { TourOverlay } from './TourOverlay';
 import { UsersAdminView } from './UsersAdminView';
 import { BioFlyGameModal } from './game/BioFlyGameModal';
 import type { StudioStepId } from './studio/LearningUnitStudio';
+import {
+  fetchPublicMaterials,
+  type AdminMaterialItem,
+} from '../utils/adminMaterialsStore';
 import { safeGetLocal, safeSetLocal } from '../utils/storage';
 import { preloadLoadingBackdrops } from '../game/spriteLoader';
 
 const DASH_TOUR_SEEN_PREFIX = '3bt1_tour_dash_seen_';
 
 export function Dashboard() {
-  const { user, isEarlyAccess, profile, isAdmin, logout, reloadProfile } = useAuth();
+  const {
+    user,
+    isEarlyAccess,
+    profile,
+    isAdmin,
+    dashboardTourSeen,
+    markDashboardTourSeen,
+    logout,
+    reloadProfile,
+  } = useAuth();
 
   const [activeView, setActiveView] = useState<MainView>('tests');
   const [tests, setTests] = useState<TestItem[]>([]);
@@ -82,6 +97,7 @@ export function Dashboard() {
   const [gameOpen, setGameOpen] = useState(false);
   const [gameInitialUnitId, setGameInitialUnitId] = useState<string>('all');
   const [gameOpenLeaderboard, setGameOpenLeaderboard] = useState(false);
+  const [publicMaterials, setPublicMaterials] = useState<AdminMaterialItem[]>([]);
 
   const handleSelectTest = useCallback((test: TestItem, initialStep?: StudioStepId) => {
     const hasMedia =
@@ -162,14 +178,20 @@ export function Dashboard() {
     }
   }, [isAdmin, user]);
 
+  const loadPublicMaterials = useCallback(async () => {
+    const items = await fetchPublicMaterials();
+    setPublicMaterials(items);
+  }, []);
+
   useEffect(() => {
     preloadLoadingBackdrops();
     void loadTests();
     void loadDonations();
+    void loadPublicMaterials();
     if (isAdmin && user) {
       void loadAdminUsers();
     }
-  }, [loadTests, loadDonations, loadAdminUsers, isAdmin, user]);
+  }, [loadTests, loadDonations, loadPublicMaterials, loadAdminUsers, isAdmin, user]);
 
   useEffect(() => {
     if (!isAdmin || !user) return;
@@ -181,22 +203,43 @@ export function Dashboard() {
     }
   }, [activeView, isAdmin, user, loadDonations, loadAdminUsers]);
 
-  // Auto-start dashboard tutorial immediately on first login on this device
+  // Auto-start dashboard tutorial strictly once per account on first login
   useEffect(() => {
     if ((!user && !isEarlyAccess) || !profile) return;
+    safeSetLocal('3bt1_tour_login_seen', '1');
+
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') return;
 
     const tourKeyId = user?.uid || 'early-access';
     const seenKey = `${DASH_TOUR_SEEN_PREFIX}${tourKeyId}`;
-    if (safeGetLocal(seenKey) === '1') return;
+    const seenLocally = safeGetLocal(seenKey) === '1';
+
+    if (user) {
+      if (dashboardTourSeen) {
+        if (!seenLocally) {
+          safeSetLocal(seenKey, '1');
+        }
+        return;
+      }
+      if (seenLocally) {
+        markDashboardTourSeen();
+        return;
+      }
+    } else if (seenLocally) {
+      return;
+    }
 
     const frame = window.requestAnimationFrame(() => {
+      safeSetLocal(seenKey, '1');
+      if (user) {
+        markDashboardTourSeen();
+      }
       setTourActive(true);
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [user, isEarlyAccess, profile]);
+  }, [user, isEarlyAccess, profile, dashboardTourSeen, markDashboardTourSeen]);
 
   useEffect(() => {
     if (!lightboxSrc) return;
@@ -266,6 +309,14 @@ export function Dashboard() {
     if (isAdmin) {
       base.push(
         {
+          target: '#nav-upload-btn',
+          mood: 'excited',
+          view: 'tests',
+          prefer: 'bottom',
+          title: 'Admin: MP3 & Material-Upload',
+          text: 'Lade hier MP3-Audios für Lerneinheiten hoch oder lege Dateien und Links für die Klasse ab.',
+        },
+        {
           target: '#nav-inbox-btn',
           mood: 'happy',
           view: 'tests',
@@ -301,6 +352,9 @@ export function Dashboard() {
   const closeDashboardTour = () => {
     const tourKeyId = user?.uid || 'early-access';
     safeSetLocal(`${DASH_TOUR_SEEN_PREFIX}${tourKeyId}`, '1');
+    if (user) {
+      markDashboardTourSeen();
+    }
     setTourActive(false);
   };
 
@@ -590,6 +644,20 @@ export function Dashboard() {
 
               <button
                 type="button"
+                id="nav-upload-btn"
+                onClick={() => setActiveView('upload')}
+                className={`inline-flex items-center justify-center sm:justify-start gap-2 px-3 sm:px-4 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                  activeView === 'upload'
+                    ? 'bg-[#0d9488] text-white border-[#0d9488] shadow-xs'
+                    : 'bg-emerald-50/80 text-[#0b2545] border-emerald-300 hover:bg-emerald-100/70'
+                }`}
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span className="truncate">MP3 &amp; Upload</span>
+              </button>
+
+              <button
+                type="button"
                 id="nav-users-btn"
                 onClick={() => setActiveView('users')}
                 className={`inline-flex items-center justify-center sm:justify-start gap-2 px-3 sm:px-4 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
@@ -626,6 +694,9 @@ export function Dashboard() {
           <TestsView
             tests={tests}
             loading={testsLoading}
+            isAdmin={isAdmin}
+            onOpenAdminUpload={() => setActiveView('upload')}
+            sharedMaterials={publicMaterials}
             onSelectTest={handleSelectTest}
             onLaunchGame={handleLaunchGame}
           />
@@ -669,10 +740,18 @@ export function Dashboard() {
             loading={donationsLoading}
             selectedSenderFilter={inboxSenderFilter}
             onClearSenderFilter={() => setInboxSenderFilter(null)}
+            onOpenUploadHub={() => setActiveView('upload')}
             onRefresh={loadDonations}
             onToggleStatus={handleToggleDonationStatus}
             onDeleteDonation={handleDeleteDonation}
             onOpenLightbox={setLightboxSrc}
+          />
+        )}
+
+        {activeView === 'upload' && isAdmin && user && (
+          <AdminMediaHubView
+            tests={tests}
+            onMaterialsChanged={loadPublicMaterials}
           />
         )}
 
@@ -795,6 +874,7 @@ export function Dashboard() {
       <TestDetailModal
         test={selectedTest}
         initialStep={selectedTestStep}
+        isAdmin={isAdmin}
         onClose={() => setSelectedTest(null)}
         onLaunchGame={(unitId) => handleLaunchGame(unitId)}
       />

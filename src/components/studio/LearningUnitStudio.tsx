@@ -416,6 +416,8 @@ export function LearningUnitStudio({
         >
           {resolvedActiveStep === 'media' && (
             <MediaAndSlidesModule
+              unitId={test.id}
+              isAdmin={isAdmin}
               audioUrl={unit.audioUrl}
               audioTitle={unit.audioTitle}
               audioDurationLabel={unit.audioDurationLabel}
@@ -424,6 +426,8 @@ export function LearningUnitStudio({
               videoUrl={unit.videoUrl}
               videoTitle={unit.videoTitle}
               videoNote={unit.videoNote}
+              mediaExternalUrl={unit.mediaExternalUrl}
+              mediaExternalLabel={unit.mediaExternalLabel}
             />
           )}
 

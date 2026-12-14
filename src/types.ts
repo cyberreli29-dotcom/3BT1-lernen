@@ -32,7 +32,7 @@ export type MascotMood =
   | 'excited'
   | 'shy';
 
-export type MainView = 'tests' | 'chat' | 'donate' | 'profile' | 'inbox' | 'users';
+export type MainView = 'tests' | 'chat' | 'donate' | 'profile' | 'inbox' | 'users' | 'upload';
 
 export interface AvatarConfig {
   avatarMode: AvatarMode;
@@ -142,6 +142,7 @@ export interface UserPrivate {
   moderationStatus?: ModerationStatus;
   timeoutUntilMs?: number;
   moderationReason?: string;
+  dashboardTourSeen?: boolean;
 }
 
 export interface AdminUserEntry {
@@ -363,6 +364,8 @@ export interface LearningUnitContent {
   videoUrl?: string;
   videoTitle?: string;
   videoNote: string;
+  mediaExternalUrl?: string;
+  mediaExternalLabel?: string;
   slides: SlideItem[];
   mindmapExternalUrl: string;
   mindmapExternalLabel: string;

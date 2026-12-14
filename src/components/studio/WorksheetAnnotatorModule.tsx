@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -28,8 +28,11 @@ import type {
 } from '../../types';
 import { safeGetLocal, safeSetLocal } from '../../utils/storage';
 import {
-  calculatePinchZoomPercent,
   clampZoomPercent,
+  classifyWorksheetPointer,
+  computeCanvasBackingSize,
+  computeCommittedScrollOffsets,
+  computePinchTransform,
   computeStrokeWidthPx,
   doesEraserHitStroke,
   getTouchDistance,
@@ -37,7 +40,6 @@ import {
   MAX_WORKSHEET_ZOOM,
   MIN_WORKSHEET_ZOOM,
   normalizePagePoint,
-  shouldAcceptPointerStroke,
 } from '../../utils/worksheetEngine';
 import { WorksheetMobileExercises } from './WorksheetMobileExercises';
 
@@ -176,6 +178,83 @@ function drawSmoothStroke(
   ctx.restore();
 }
 
+function drawIncrementalPenSegment(
+  ctx: CanvasRenderingContext2D,
+  stroke: WorksheetStroke,
+  fromIdx: number,
+  widthPx: number,
+  heightPx: number
+) {
+  const pts = stroke.points;
+  if (pts.length === 0) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = stroke.color;
+  ctx.fillStyle = stroke.color;
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  if (pts.length === 1) {
+    const r = computeStrokeWidthPx(stroke.widthRatio, widthPx, pts[0].p, 'pen') / 2;
+    ctx.beginPath();
+    ctx.arc(pts[0].x * widthPx, pts[0].y * heightPx, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const start = Math.max(1, fromIdx);
+  for (let i = start; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const prevX = prev.x * widthPx;
+    const prevY = prev.y * heightPx;
+    const currX = curr.x * widthPx;
+    const currY = curr.y * heightPx;
+    ctx.lineWidth = computeStrokeWidthPx(
+      stroke.widthRatio,
+      widthPx,
+      (prev.p + curr.p) / 2,
+      'pen'
+    );
+    ctx.beginPath();
+    if (i === 1) {
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo((prevX + currX) / 2, (prevY + currY) / 2);
+    } else {
+      const prev2 = pts[i - 2];
+      const mid1X = ((prev2.x + prev.x) / 2) * widthPx;
+      const mid1Y = ((prev2.y + prev.y) / 2) * heightPx;
+      const mid2X = (prevX + currX) / 2;
+      const mid2Y = (prevY + currY) / 2;
+      ctx.moveTo(mid1X, mid1Y);
+      ctx.quadraticCurveTo(prevX, prevY, mid2X, mid2Y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+interface WorksheetStylusSession {
+  activePenPointerId: number | null;
+  lastPenActivityMs: number;
+  isLiveZooming: boolean;
+  isTwoFingerGesture: boolean;
+  cancelActiveTouchStroke: (() => void) | null;
+  stopInertia: (() => void) | null;
+}
+
+const PEN_PALM_COOLDOWN_MS = 450;
+
+function isPenSessionActive(session: WorksheetStylusSession, nowMs = performance.now()): boolean {
+  return (
+    session.activePenPointerId !== null ||
+    nowMs - session.lastPenActivityMs < PEN_PALM_COOLDOWN_MS
+  );
+}
+
 interface ContinuousWorksheetPageProps {
   testId: string;
   pageKey: string | number;
@@ -194,6 +273,7 @@ interface ContinuousWorksheetPageProps {
   zoomPercent: number;
   showSolutions: boolean;
   undoSignal?: { targetKey: string | number; seq: number } | null;
+  stylusSessionRef: React.MutableRefObject<WorksheetStylusSession>;
   onPageInteract: (key: string | number) => void;
   registerPageRef?: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
@@ -216,6 +296,7 @@ function ContinuousWorksheetPage({
   zoomPercent,
   showSolutions,
   undoSignal,
+  stylusSessionRef,
   onPageInteract,
   registerPageRef,
 }: ContinuousWorksheetPageProps) {
@@ -225,13 +306,15 @@ function ContinuousWorksheetPage({
   );
   const [editingBoxId, setEditingBoxId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
-  const [palmNotice, setPalmNotice] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeStrokeRef = useRef<WorksheetStroke | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
+  const strokeStartMsRef = useRef<number>(0);
   const strokesRef = useRef<WorksheetStroke[]>(annotations.strokes);
+  const cssSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const solution = pageNumber ? WORKSHEET_PAGE_SOLUTIONS[pageNumber] : undefined;
@@ -269,12 +352,16 @@ function ContinuousWorksheetPage({
     const cssWidth = stage.clientWidth;
     const cssHeight = stage.clientHeight;
     if (cssWidth <= 0 || cssHeight <= 0) return;
+    cssSizeRef.current = { width: cssWidth, height: cssHeight };
 
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    const targetW = Math.round(cssWidth * dpr);
-    const targetH = Math.round(cssHeight * dpr);
+    const { width: targetW, height: targetH } = computeCanvasBackingSize(
+      cssWidth,
+      cssHeight,
+      window.devicePixelRatio || 1,
+      1650
+    );
 
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    if (Math.abs(canvas.width - targetW) >= 2 || Math.abs(canvas.height - targetH) >= 2) {
       canvas.width = targetW;
       canvas.height = targetH;
     }
@@ -282,7 +369,7 @@ function ContinuousWorksheetPage({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(canvas.width / cssWidth, 0, 0, canvas.height / cssHeight, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     for (const s of strokesRef.current) {
@@ -301,11 +388,37 @@ function ContinuousWorksheetPage({
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
     const obs = new ResizeObserver(() => {
+      if (stylusSessionRef.current.isLiveZooming) return;
       redrawCanvas();
     });
     obs.observe(stage);
     return () => obs.disconnect();
-  }, [redrawCanvas]);
+  }, [redrawCanvas, stylusSessionRef]);
+
+  // Native non-passive touch blocker on canvas so Apple Pencil / palm / pinch never triggers Safari scroll or callout
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onNativeTouch = (e: TouchEvent) => {
+      const hasStylus = Array.from(e.touches).some(
+        (t) => (t as Touch & { touchType?: string }).touchType === 'stylus'
+      );
+      if (
+        hasStylus ||
+        !stylusOnlyMode ||
+        e.touches.length >= 2 ||
+        isPenSessionActive(stylusSessionRef.current)
+      ) {
+        e.preventDefault();
+      }
+    };
+    canvas.addEventListener('touchstart', onNativeTouch, { passive: false });
+    canvas.addEventListener('touchmove', onNativeTouch, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', onNativeTouch);
+      canvas.removeEventListener('touchmove', onNativeTouch);
+    };
+  }, [stylusOnlyMode, stylusSessionRef]);
 
   useEffect(() => {
     if (editingBoxId && textInputRef.current) {
@@ -326,14 +439,64 @@ function ContinuousWorksheetPage({
     setDraftText('');
   };
 
+  const cancelTouchStrokeIfPinching = useCallback(() => {
+    if (activePointerIdRef.current === null || activePointerTypeRef.current !== 'touch') {
+      return;
+    }
+    const canvas = canvasRef.current;
+    const pid = activePointerIdRef.current;
+    activePointerIdRef.current = null;
+    activePointerTypeRef.current = null;
+    activeStrokeRef.current = null;
+    if (canvas) {
+      try {
+        if (canvas.hasPointerCapture(pid)) {
+          canvas.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    redrawCanvas();
+  }, [redrawCanvas]);
+
+  const handlePointerEnterOrHover = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'pen') {
+      stylusSessionRef.current.lastPenActivityMs = performance.now();
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activeTool === 'pan') return;
+    const now = performance.now();
+    const session = stylusSessionRef.current;
+    if (e.pointerType === 'pen') {
+      session.lastPenActivityMs = now;
+    }
+
+    const role = classifyWorksheetPointer({
+      pointerType: e.pointerType,
+      stylusOnlyMode,
+      isPenActiveOrRecent: isPenSessionActive(session, now),
+      activeTool,
+    });
+
+    if (role === 'ignore') {
+      // Resting palm while pen is hovering/active: silently ignore
+      e.stopPropagation();
+      return;
+    }
+
+    if (role === 'pan_or_zoom' || (e.pointerType === 'touch' && session.isTwoFingerGesture)) {
+      // Let event bubble to scrollViewportRef so 1-finger pan & 2-finger pinch work smoothly
+      return;
+    }
+
     onPageInteract(pageKey);
 
     if (activeTool === 'text') {
-      if (!shouldAcceptPointerStroke(e.pointerType, stylusOnlyMode)) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
+      e.stopPropagation();
       const pt = normalizePagePoint(
         e.clientX,
         e.clientY,
@@ -357,22 +520,22 @@ function ContinuousWorksheetPage({
       return;
     }
 
-    if (!shouldAcceptPointerStroke(e.pointerType, stylusOnlyMode)) {
-      // Finger touches silently pan & pinch-zoom when stylus-separation mode is active
-      return;
-    }
-
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    session.stopInertia?.();
     e.preventDefault();
+    e.stopPropagation();
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    // Lock touchAction synchronously while pen/mouse stroke is active so tablet browsers never steal pen strokes for scroll
-    canvas.style.touchAction = 'none';
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic capture failures
+    }
+
+    if (e.pointerType === 'pen') {
+      session.activePenPointerId = e.pointerId;
+      session.lastPenActivityMs = now;
     }
 
     const pt = normalizePagePoint(
@@ -384,6 +547,7 @@ function ContinuousWorksheetPage({
 
     if (activeTool === 'eraser') {
       activePointerIdRef.current = e.pointerId;
+      activePointerTypeRef.current = e.pointerType;
       setAnnotations((prev) => ({
         ...prev,
         strokes: prev.strokes.filter((s) => !doesEraserHitStroke(s, pt.x, pt.y)),
@@ -392,42 +556,66 @@ function ContinuousWorksheetPage({
     }
 
     activePointerIdRef.current = e.pointerId;
-    activeStrokeRef.current = {
+    activePointerTypeRef.current = e.pointerType;
+    strokeStartMsRef.current = now;
+    if (e.pointerType === 'touch') {
+      session.cancelActiveTouchStroke = () => {
+        if (performance.now() - strokeStartMsRef.current < 160) {
+          cancelTouchStrokeIfPinching();
+        }
+      };
+    }
+
+    const newStroke: WorksheetStroke = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       tool: activeTool === 'highlighter' ? 'highlighter' : 'pen',
       color: activeTool === 'highlighter' ? highlighterColor : penColor,
       widthRatio: activeTool === 'highlighter' ? 0.022 : penWidthRatio,
       points: [pt],
     };
+    activeStrokeRef.current = newStroke;
+
+    if (newStroke.tool === 'pen') {
+      const ctx = canvas.getContext('2d');
+      const { width: cssW, height: cssH } = cssSizeRef.current;
+      if (ctx && cssW > 0 && cssH > 0) {
+        ctx.setTransform(canvas.width / cssW, 0, 0, canvas.height / cssH, 0, 0);
+        drawIncrementalPenSegment(ctx, newStroke, 0, cssW, cssH);
+        return;
+      }
+    }
     redrawCanvas();
   };
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (activeTool === 'pan') return;
-    const t = e.touches[0] as (React.Touch & { touchType?: string }) | undefined;
-    // On iPadOS Safari, Apple Pencil reports touchType === 'stylus'; prevent Safari scroll/callout without blocking fingers
-    if (t?.touchType === 'stylus' || !stylusOnlyMode) {
-      if (e.touches.length === 1) {
-        e.preventDefault();
-      }
-    }
-  };
-
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+    const session = stylusSessionRef.current;
+    if (e.pointerType === 'pen') {
+      session.lastPenActivityMs = now;
+    }
     if (activePointerIdRef.current !== e.pointerId) return;
-    if (!shouldAcceptPointerStroke(e.pointerType, stylusOnlyMode)) return;
+
+    if (e.pointerType === 'touch' && session.isTwoFingerGesture) {
+      cancelTouchStrokeIfPinching();
+      return;
+    }
+
     e.preventDefault();
+    e.stopPropagation();
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const pt = normalizePagePoint(
-      e.clientX,
-      e.clientY,
-      canvas.getBoundingClientRect(),
-      e.pressure
-    );
+    const rect = canvas.getBoundingClientRect();
+
+    const coalesced =
+      typeof (e.nativeEvent as PointerEvent).getCoalescedEvents === 'function'
+        ? (e.nativeEvent as PointerEvent).getCoalescedEvents()
+        : null;
+    const eventList = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
 
     if (activeTool === 'eraser') {
+      const lastEv = eventList[eventList.length - 1];
+      const pt = normalizePagePoint(lastEv.clientX, lastEv.clientY, rect, lastEv.pressure);
       setAnnotations((prev) => {
         const nextStrokes = prev.strokes.filter((s) => !doesEraserHitStroke(s, pt.x, pt.y));
         if (nextStrokes.length === prev.strokes.length) return prev;
@@ -436,18 +624,51 @@ function ContinuousWorksheetPage({
       return;
     }
 
-    if (!activeStrokeRef.current) return;
-    activeStrokeRef.current.points.push(pt);
+    const active = activeStrokeRef.current;
+    if (!active) return;
+
+    const prevLen = active.points.length;
+    for (let i = 0; i < eventList.length; i++) {
+      const ev = eventList[i];
+      const pt = normalizePagePoint(ev.clientX, ev.clientY, rect, ev.pressure);
+      const lastPt = active.points[active.points.length - 1];
+      if (!lastPt || Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) >= 0.0005) {
+        active.points.push(pt);
+      }
+    }
+
+    if (active.points.length === prevLen) return;
+
+    if (active.tool === 'pen') {
+      const ctx = canvas.getContext('2d');
+      const { width: cssW, height: cssH } = cssSizeRef.current;
+      if (ctx && cssW > 0 && cssH > 0) {
+        ctx.setTransform(canvas.width / cssW, 0, 0, canvas.height / cssH, 0, 0);
+        drawIncrementalPenSegment(ctx, active, prevLen, cssW, cssH);
+        return;
+      }
+    }
     redrawCanvas();
   };
 
   const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const session = stylusSessionRef.current;
+    if (e.pointerType === 'pen') {
+      if (session.activePenPointerId === e.pointerId) {
+        session.activePenPointerId = null;
+      }
+      session.lastPenActivityMs = performance.now();
+    }
+    if (session.cancelActiveTouchStroke) {
+      session.cancelActiveTouchStroke = null;
+    }
+
     if (activePointerIdRef.current !== e.pointerId) return;
     activePointerIdRef.current = null;
+    activePointerTypeRef.current = null;
+
     const canvas = canvasRef.current;
     if (canvas) {
-      canvas.style.touchAction =
-        stylusOnlyMode || activeTool === 'pan' || activeTool === 'text' ? 'pan-x pan-y' : 'none';
       try {
         if (canvas.hasPointerCapture(e.pointerId)) {
           canvas.releasePointerCapture(e.pointerId);
@@ -467,8 +688,6 @@ function ContinuousWorksheetPage({
     }
   };
 
-  const allowBrowserTouchPan =
-    stylusOnlyMode || activeTool === 'pan' || activeTool === 'text';
   const hasInk = annotations.strokes.length > 0 || annotations.textBoxes.length > 0;
 
   return (
@@ -488,11 +707,6 @@ function ContinuousWorksheetPage({
           {pageLabel}
         </span>
         <div className="flex items-center gap-2">
-          {palmNotice && (
-            <span className="text-[11px] font-bold text-amber-700">
-              Nur Stift aktiv (Handballen-Schutz)
-            </span>
-          )}
           {hasInk && (
             <button
               type="button"
@@ -599,16 +813,19 @@ function ContinuousWorksheetPage({
           </div>
         )}
 
-        {/* High-DPI Stylus Drawing Canvas (fingers pan & pinch-zoom when stylusOnlyMode is active) */}
+        {/* High-DPI Stylus Drawing Canvas (touch-action:none prevents scroll stealing pen strokes) */}
         <canvas
           ref={canvasRef}
           data-testid={`worksheet-canvas-${pageKey}`}
-          onTouchStart={handleTouchStart}
+          onPointerEnter={handlePointerEnterOrHover}
+          onPointerMove={(e) => {
+            handlePointerEnterOrHover(e);
+            handlePointerMove(e);
+          }}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke}
-          style={{ touchAction: allowBrowserTouchPan ? 'pan-x pan-y' : 'none' }}
+          style={{ touchAction: 'none' }}
           className={`absolute inset-0 w-full h-full z-10 ${
             activeTool === 'pan'
               ? 'cursor-grab active:cursor-grabbing'
@@ -739,31 +956,155 @@ export function WorksheetAnnotatorModule({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const zoomLayerRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  const [baseStreamWidthPx, setBaseStreamWidthPx] = useState<number>(896);
   const zoomPercentRef = useRef(zoomPercent);
   zoomPercentRef.current = zoomPercent;
+  const activeToolRef = useRef(activeTool);
+  activeToolRef.current = activeTool;
+  const stylusOnlyModeRef = useRef(stylusOnlyMode);
+  stylusOnlyModeRef.current = stylusOnlyMode;
+
+  const stylusSessionRef = useRef<WorksheetStylusSession>({
+    activePenPointerId: null,
+    lastPenActivityMs: -9999,
+    isLiveZooming: false,
+    isTwoFingerGesture: false,
+    cancelActiveTouchStroke: null,
+    stopInertia: null,
+  });
 
   const pinchRef = useRef<{
     active: boolean;
     startDist: number;
     startZoom: number;
-    anchorFracX: number;
-    anchorFracY: number;
-    clientMidX: number;
-    clientMidY: number;
+    committedZoom: number;
+    anchorContentX: number;
+    anchorContentY: number;
+    anchorInStreamX: number;
+    scrollLeft0: number;
+    scrollTop0: number;
+    lastMidX: number;
+    lastMidY: number;
+    lastTargetZoom: number;
+    rafId: number | null;
+    pendingTransform: { tx: number; ty: number; relScale: number; targetZoom: number } | null;
   } | null>(null);
 
-  const mousePanRef = useRef<{
+  const pendingCommitRef = useRef<{
+    anchorInStreamX: number;
+    anchorContentY: number;
+    committedZoom: number;
+    targetZoom: number;
+    midX: number;
+    midY: number;
+  } | null>(null);
+
+  const panStateRef = useRef<{
+    pointerId: number | null;
     active: boolean;
+    dragging: boolean;
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
+    startTimeMs: number;
+    lastTimeMs: number;
+    moveCount: number;
     startScrollLeft: number;
     startScrollTop: number;
+    vx: number;
+    vy: number;
+  }>({
+    pointerId: null,
+    active: false,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startTimeMs: 0,
+    lastTimeMs: 0,
+    moveCount: 0,
+    startScrollLeft: 0,
+    startScrollTop: 0,
+    vx: 0,
+    vy: 0,
+  });
+
+  const inertiaRafRef = useRef<number | null>(null);
+  const activeTouchPointerIdsRef = useRef<Set<number>>(new Set());
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  const wheelZoomStateRef = useRef<{
+    active: boolean;
+    committedZoom: number;
+    liveZoom: number;
+    anchorContentX: number;
+    anchorContentY: number;
+    anchorInStreamX: number;
+    scrollLeft0: number;
+    scrollTop0: number;
+    cursorX: number;
+    cursorY: number;
   } | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode, test.id]);
+
+  // Measure consistent base 100% document width so scaling to >100% never jumps
+  useEffect(() => {
+    if (mode !== 'sheet' && mode !== 'extra') return;
+    const vp = scrollViewportRef.current;
+    if (!vp) return;
+    const updateBase = () => {
+      const cap = isFullscreen ? 1040 : 900;
+      const avail = Math.max(280, vp.clientWidth - 6);
+      setBaseStreamWidthPx(Math.round(Math.min(cap, avail)));
+    };
+    updateBase();
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(updateBase);
+    obs.observe(vp);
+    return () => obs.disconnect();
+  }, [mode, isFullscreen]);
+
+  // Commit zoom scroll position synchronously before browser paint to guarantee 0-frame flicker
+  useLayoutEffect(() => {
+    const zoomLayer = zoomLayerRef.current;
+    if (zoomLayer) {
+      zoomLayer.style.transform = '';
+      zoomLayer.style.willChange = '';
+    }
+    stylusSessionRef.current.isLiveZooming = false;
+    if (zoomReadoutRef.current) {
+      zoomReadoutRef.current.textContent = `${zoomPercent}%`;
+    }
+
+    const pending = pendingCommitRef.current;
+    pendingCommitRef.current = null;
+    const vp = scrollViewportRef.current;
+    const stream = streamRef.current;
+    if (!pending || !vp || !stream) return;
+
+    const ratio = pending.targetZoom / Math.max(MIN_WORKSHEET_ZOOM, pending.committedZoom);
+    const { scrollTop } = computeCommittedScrollOffsets({
+      anchorContentX: pending.anchorInStreamX,
+      anchorContentY: pending.anchorContentY,
+      committedZoomPercent: pending.committedZoom,
+      targetZoomPercent: pending.targetZoom,
+      currentMidX: pending.midX,
+      currentMidY: pending.midY,
+    });
+    const streamLeft = stream.offsetLeft;
+    const targetLeft = Math.max(0, Math.round(streamLeft + pending.anchorInStreamX * ratio - pending.midX));
+    vp.scrollLeft = targetLeft;
+    vp.scrollTop = scrollTop;
+  }, [zoomPercent]);
 
   // Sync browser fullscreen state cleanly
   useEffect(() => {
@@ -793,35 +1134,114 @@ export function WorksheetAnnotatorModule({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFullscreen, onClose]);
 
-  // 2-Finger Pinch-to-Zoom + Ctrl/Trackpad Wheel Zoom on the PDF Viewport
+  const stopInertia = useCallback(() => {
+    if (inertiaRafRef.current !== null) {
+      window.cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = null;
+    }
+  }, []);
+  stylusSessionRef.current.stopInertia = stopInertia;
+
+  // Zero-Lag GPU 2-Finger Pinch-to-Zoom + Ctrl/Trackpad Wheel Zoom
   useEffect(() => {
     if (mode !== 'sheet' && mode !== 'extra') return;
     const viewport = scrollViewportRef.current;
     if (!viewport) return;
 
-    const handleTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) {
-        const t1 = e.touches[0] as Touch & { touchType?: string };
-        const t2 = e.touches[1] as Touch & { touchType?: string };
-        if (t1.touchType === 'stylus' || t2.touchType === 'stylus') return;
+    const schedulePinchFrame = () => {
+      const pinch = pinchRef.current;
+      if (!pinch || pinch.rafId !== null) return;
+      pinch.rafId = window.requestAnimationFrame(() => {
+        const activePinch = pinchRef.current;
+        if (!activePinch) return;
+        activePinch.rafId = null;
+        const pending = activePinch.pendingTransform;
+        const zoomLayer = zoomLayerRef.current;
+        if (!pending || !zoomLayer) return;
+        zoomLayer.style.willChange = 'transform';
+        zoomLayer.style.transform = `translate3d(${pending.tx}px, ${pending.ty}px, 0) scale(${pending.relScale})`;
+        if (zoomReadoutRef.current) {
+          zoomReadoutRef.current.textContent = `${pending.targetZoom}%`;
+        }
+      });
+    };
 
+    const commitPinch = () => {
+      const pinch = pinchRef.current;
+      if (!pinch) return;
+      if (pinch.rafId !== null) {
+        window.cancelAnimationFrame(pinch.rafId);
+      }
+      pinchRef.current = null;
+      stylusSessionRef.current.isTwoFingerGesture = false;
+
+      const finalZoom = pinch.lastTargetZoom;
+      if (finalZoom !== pinch.committedZoom) {
+        pendingCommitRef.current = {
+          anchorInStreamX: pinch.anchorInStreamX,
+          anchorContentY: pinch.anchorContentY,
+          committedZoom: pinch.committedZoom,
+          targetZoom: finalZoom,
+          midX: pinch.lastMidX,
+          midY: pinch.lastMidY,
+        };
+        setZoomPercent(finalZoom);
+      } else {
+        stylusSessionRef.current.isLiveZooming = false;
+        if (zoomLayerRef.current) {
+          zoomLayerRef.current.style.transform = '';
+          zoomLayerRef.current.style.willChange = '';
+        }
+        if (zoomReadoutRef.current) {
+          zoomReadoutRef.current.textContent = `${finalZoom}%`;
+        }
+      }
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      const hasStylus = Array.from(e.touches).some(
+        (t) => (t as Touch & { touchType?: string }).touchType === 'stylus'
+      );
+      if (hasStylus || stylusSessionRef.current.activePenPointerId !== null) {
+        return;
+      }
+
+      if (e.touches.length === 2) {
         e.preventDefault();
-        const p1 = { x: t1.clientX, y: t1.clientY };
-        const p2 = { x: t2.clientX, y: t2.clientY };
+        stopInertia();
+        panStateRef.current.active = false;
+        panStateRef.current.dragging = false;
+        stylusSessionRef.current.isTwoFingerGesture = true;
+        stylusSessionRef.current.cancelActiveTouchStroke?.();
+
+        const p1 = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        const p2 = { x: e.touches[1].clientX, y: e.touches[1].clientY };
         const dist = getTouchDistance(p1, p2);
         const mid = getTouchMidpoint(p1, p2);
         const rect = viewport.getBoundingClientRect();
-        const contentW = Math.max(1, viewport.scrollWidth);
-        const contentH = Math.max(1, viewport.scrollHeight);
+        const midX = mid.x - rect.left;
+        const midY = mid.y - rect.top;
+        const committed = zoomPercentRef.current;
+        const streamLeft = streamRef.current?.offsetLeft ?? 0;
+        const anchorContentX = viewport.scrollLeft + midX;
+        const anchorContentY = viewport.scrollTop + midY;
 
+        stylusSessionRef.current.isLiveZooming = true;
         pinchRef.current = {
           active: true,
           startDist: dist,
-          startZoom: zoomPercentRef.current,
-          anchorFracX: (viewport.scrollLeft + (mid.x - rect.left)) / contentW,
-          anchorFracY: (viewport.scrollTop + (mid.y - rect.top)) / contentH,
-          clientMidX: mid.x - rect.left,
-          clientMidY: mid.y - rect.top,
+          startZoom: committed,
+          committedZoom: committed,
+          anchorContentX,
+          anchorContentY,
+          anchorInStreamX: anchorContentX - streamLeft,
+          scrollLeft0: viewport.scrollLeft,
+          scrollTop0: viewport.scrollTop,
+          lastMidX: midX,
+          lastMidY: midY,
+          lastTargetZoom: committed,
+          rafId: null,
+          pendingTransform: null,
         };
       }
     };
@@ -836,38 +1256,117 @@ export function WorksheetAnnotatorModule({
       const currDist = getTouchDistance(p1, p2);
       const currMid = getTouchMidpoint(p1, p2);
       const rect = viewport.getBoundingClientRect();
-      const nextZoom = calculatePinchZoomPercent(
-        pinch.startDist,
-        currDist,
-        pinch.startZoom,
-        MIN_WORKSHEET_ZOOM,
-        MAX_WORKSHEET_ZOOM
-      );
+      const midX = currMid.x - rect.left;
+      const midY = currMid.y - rect.top;
 
-      setZoomPercent(nextZoom);
-
-      window.requestAnimationFrame(() => {
-        if (!scrollViewportRef.current) return;
-        const vp = scrollViewportRef.current;
-        const targetScrollX = pinch.anchorFracX * vp.scrollWidth - (currMid.x - rect.left);
-        const targetScrollY = pinch.anchorFracY * vp.scrollHeight - (currMid.y - rect.top);
-        vp.scrollLeft = Math.max(0, targetScrollX);
-        vp.scrollTop = Math.max(0, targetScrollY);
+      const tf = computePinchTransform({
+        startDist: pinch.startDist,
+        currentDist: currDist,
+        startZoomPercent: pinch.startZoom,
+        committedZoomPercent: pinch.committedZoom,
+        anchorContentX: pinch.anchorContentX,
+        anchorContentY: pinch.anchorContentY,
+        scrollLeft0: pinch.scrollLeft0,
+        scrollTop0: pinch.scrollTop0,
+        currentMidX: midX,
+        currentMidY: midY,
       });
+
+      pinch.lastMidX = midX;
+      pinch.lastMidY = midY;
+      pinch.lastTargetZoom = tf.targetZoomPercent;
+      pinch.pendingTransform = {
+        tx: tf.tx,
+        ty: tf.ty,
+        relScale: tf.relScale,
+        targetZoom: tf.targetZoomPercent,
+      };
+      schedulePinchFrame();
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2 && pinchRef.current) {
-        pinchRef.current = null;
+      if (e.touches.length < 2) {
+        if (pinchRef.current?.active) {
+          commitPinch();
+        }
+        stylusSessionRef.current.isTwoFingerGesture = false;
+      }
+    };
+
+    const commitWheelZoom = () => {
+      const ws = wheelZoomStateRef.current;
+      if (!ws?.active) return;
+      wheelZoomStateRef.current = null;
+      if (ws.liveZoom !== ws.committedZoom) {
+        pendingCommitRef.current = {
+          anchorInStreamX: ws.anchorInStreamX,
+          anchorContentY: ws.anchorContentY,
+          committedZoom: ws.committedZoom,
+          targetZoom: ws.liveZoom,
+          midX: ws.cursorX,
+          midY: ws.cursorY,
+        };
+        setZoomPercent(ws.liveZoom);
+      } else {
+        stylusSessionRef.current.isLiveZooming = false;
+        if (zoomLayerRef.current) {
+          zoomLayerRef.current.style.transform = '';
+          zoomLayerRef.current.style.willChange = '';
+        }
       }
     };
 
     const handleWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        const delta = e.deltaY < 0 ? 12 : -12;
-        setZoomPercent((prev) => clampZoomPercent(prev + delta, MIN_WORKSHEET_ZOOM, MAX_WORKSHEET_ZOOM));
+      stopInertia();
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+
+      const rect = viewport.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+
+      if (!wheelZoomStateRef.current?.active) {
+        const committed = zoomPercentRef.current;
+        const streamLeft = streamRef.current?.offsetLeft ?? 0;
+        const anchorContentX = viewport.scrollLeft + cursorX;
+        const anchorContentY = viewport.scrollTop + cursorY;
+        wheelZoomStateRef.current = {
+          active: true,
+          committedZoom: committed,
+          liveZoom: committed,
+          anchorContentX,
+          anchorContentY,
+          anchorInStreamX: anchorContentX - streamLeft,
+          scrollLeft0: viewport.scrollLeft,
+          scrollTop0: viewport.scrollTop,
+          cursorX,
+          cursorY,
+        };
+        stylusSessionRef.current.isLiveZooming = true;
       }
+
+      const ws = wheelZoomStateRef.current;
+      const step = Math.abs(e.deltaY) < 40 ? -e.deltaY * 1.1 : e.deltaY < 0 ? 12 : -12;
+      ws.liveZoom = clampZoomPercent(ws.liveZoom + step, MIN_WORKSHEET_ZOOM, MAX_WORKSHEET_ZOOM);
+      ws.cursorX = cursorX;
+      ws.cursorY = cursorY;
+
+      const relScale = ws.liveZoom / Math.max(MIN_WORKSHEET_ZOOM, ws.committedZoom);
+      const tx = ws.scrollLeft0 + cursorX - ws.anchorContentX * relScale;
+      const ty = ws.scrollTop0 + cursorY - ws.anchorContentY * relScale;
+
+      if (zoomLayerRef.current) {
+        zoomLayerRef.current.style.willChange = 'transform';
+        zoomLayerRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${relScale})`;
+      }
+      if (zoomReadoutRef.current) {
+        zoomReadoutRef.current.textContent = `${ws.liveZoom}%`;
+      }
+
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(commitWheelZoom, 120);
     };
 
     viewport.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -876,13 +1375,16 @@ export function WorksheetAnnotatorModule({
     viewport.addEventListener('touchcancel', handleTouchEnd);
     viewport.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
       viewport.removeEventListener('touchstart', handleTouchStart);
       viewport.removeEventListener('touchmove', handleTouchMove);
       viewport.removeEventListener('touchend', handleTouchEnd);
       viewport.removeEventListener('touchcancel', handleTouchEnd);
       viewport.removeEventListener('wheel', handleWheel);
     };
-  }, [mode]);
+  }, [mode, stopInertia]);
 
   // Automatically track which page is in view as the user scrolls down continuously
   useEffect(() => {
@@ -892,6 +1394,7 @@ export function WorksheetAnnotatorModule({
     const rootEl = scrollViewportRef.current;
     const obs = new IntersectionObserver(
       (entries) => {
+        if (stylusSessionRef.current.isLiveZooming) return;
         let bestPage: number | null = null;
         let bestRatio = 0;
         entries.forEach((entry) => {
@@ -957,16 +1460,172 @@ export function WorksheetAnnotatorModule({
     }));
   };
 
+  const applyButtonZoom = (targetZoom: number) => {
+    const vp = scrollViewportRef.current;
+    const stream = streamRef.current;
+    const committed = zoomPercentRef.current;
+    if (vp && stream && targetZoom !== committed) {
+      const midX = vp.clientWidth / 2;
+      const midY = vp.clientHeight / 2;
+      pendingCommitRef.current = {
+        anchorInStreamX: vp.scrollLeft + midX - stream.offsetLeft,
+        anchorContentY: vp.scrollTop + midY,
+        committedZoom: committed,
+        targetZoom,
+        midX,
+        midY,
+      };
+    }
+    setZoomPercent(targetZoom);
+  };
+
   const stepZoom = (dir: 1 | -1) => {
     if (dir === 1) {
       const next = ZOOM_STEP_BUTTONS.find((z) => z > zoomPercent) ?? MAX_WORKSHEET_ZOOM;
-      setZoomPercent(next);
+      applyButtonZoom(next);
     } else {
       const prev =
         [...ZOOM_STEP_BUTTONS].reverse().find((z) => z < zoomPercent) ?? MIN_WORKSHEET_ZOOM;
-      setZoomPercent(prev);
+      applyButtonZoom(prev);
     }
   };
+
+  // Unified 1-Finger & Hand-Tool Panning with Smooth Momentum Inertia
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    stopInertia();
+    const now = performance.now();
+    const session = stylusSessionRef.current;
+
+    if (e.pointerType === 'pen') {
+      session.lastPenActivityMs = now;
+    }
+    if (e.pointerType === 'touch') {
+      activeTouchPointerIdsRef.current.add(e.pointerId);
+      if (activeTouchPointerIdsRef.current.size >= 2 && session.activePenPointerId === null) {
+        session.isTwoFingerGesture = true;
+        panStateRef.current.active = false;
+        panStateRef.current.dragging = false;
+        return;
+      }
+    }
+
+    const role = classifyWorksheetPointer({
+      pointerType: e.pointerType,
+      stylusOnlyMode: stylusOnlyModeRef.current,
+      isPenActiveOrRecent: isPenSessionActive(session, now),
+      activeTool: activeToolRef.current,
+    });
+
+    if (role !== 'pan_or_zoom') return;
+
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, textarea, input, a')) return;
+
+    const vp = scrollViewportRef.current;
+    if (!vp) return;
+
+    panStateRef.current = {
+      pointerId: e.pointerId,
+      active: true,
+      dragging: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      startTimeMs: now,
+      lastTimeMs: now,
+      moveCount: 0,
+      startScrollLeft: vp.scrollLeft,
+      startScrollTop: vp.scrollTop,
+      vx: 0,
+      vy: 0,
+    };
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stylusSessionRef.current.isTwoFingerGesture || pinchRef.current?.active) return;
+    const pan = panStateRef.current;
+    const vp = scrollViewportRef.current;
+    if (!pan.active || pan.pointerId !== e.pointerId || !vp) return;
+
+    const dxTotal = e.clientX - pan.startX;
+    const dyTotal = e.clientY - pan.startY;
+    if (!pan.dragging && Math.hypot(dxTotal, dyTotal) < 3) return;
+    pan.dragging = true;
+    pan.moveCount += 1;
+
+    const now = performance.now();
+    const dt = Math.max(12, now - pan.lastTimeMs);
+    const stepX = e.clientX - pan.lastX;
+    const stepY = e.clientY - pan.lastY;
+    // Exponential velocity blend (px / ms) with realistic cap
+    pan.vx = pan.vx * 0.45 + (stepX / dt) * 0.55;
+    pan.vy = pan.vy * 0.45 + (stepY / dt) * 0.55;
+    pan.lastX = e.clientX;
+    pan.lastY = e.clientY;
+    pan.lastTimeMs = now;
+
+    vp.scrollLeft = Math.max(0, pan.startScrollLeft - dxTotal);
+    vp.scrollTop = Math.max(0, pan.startScrollTop - dyTotal);
+  };
+
+  const handleViewportPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchPointerIdsRef.current.delete(e.pointerId);
+      if (activeTouchPointerIdsRef.current.size < 2) {
+        stylusSessionRef.current.isTwoFingerGesture = false;
+      }
+    }
+
+    const pan = panStateRef.current;
+    if (!pan.active || pan.pointerId !== e.pointerId) return;
+    const wasDragging = pan.dragging;
+    const now = performance.now();
+    const staleMs = now - pan.lastTimeMs;
+    const durationMs = now - pan.startTimeMs;
+    const moveCount = pan.moveCount;
+    let initVx = pan.vx;
+    let initVy = pan.vy;
+    pan.active = false;
+    pan.dragging = false;
+    pan.pointerId = null;
+
+    if (!wasDragging || staleMs > 70 || durationMs < 18 || moveCount < 2) return;
+    const rawSpeed = Math.hypot(initVx, initVy);
+    if (rawSpeed < 0.16) return;
+    if (rawSpeed > 2.2) {
+      const clampScale = 2.2 / rawSpeed;
+      initVx *= clampScale;
+      initVy *= clampScale;
+    }
+
+    let vx = initVx;
+    let vy = initVy;
+    let prevT = performance.now();
+    const glide = (t: number) => {
+      const vp = scrollViewportRef.current;
+      if (!vp) {
+        inertiaRafRef.current = null;
+        return;
+      }
+      const dt = Math.min(32, Math.max(1, t - prevT));
+      prevT = t;
+      vp.scrollLeft = Math.max(0, vp.scrollLeft - vx * dt);
+      vp.scrollTop = Math.max(0, vp.scrollTop - vy * dt);
+
+      const damp = Math.pow(0.925, dt / 16.67);
+      vx *= damp;
+      vy *= damp;
+      if (Math.hypot(vx, vy) > 0.08) {
+        inertiaRafRef.current = window.requestAnimationFrame(glide);
+      } else {
+        inertiaRafRef.current = null;
+      }
+    };
+    inertiaRafRef.current = window.requestAnimationFrame(glide);
+  };
+
+  const streamWidthPx = Math.round(baseStreamWidthPx * (zoomPercent / 100));
 
   const showDocumentView = mode === 'sheet' || mode === 'extra';
 
@@ -1125,112 +1784,95 @@ export function WorksheetAnnotatorModule({
             isFullscreen ? 'max-w-none px-1.5 sm:px-4' : 'max-w-7xl w-full mx-auto px-1.5 sm:px-5'
           } pt-2 sm:pt-4 pb-2`}
         >
-          {/* Unified 2D Scroll & 2-Finger Pinch-Zoom PDF Viewport */}
+          {/* Unified 2D Scroll, Momentum Pan & GPU Pinch-Zoom PDF Viewport */}
           <div
             ref={scrollViewportRef}
             data-testid="pdf-scroll-viewport"
-            onPointerDown={(e) => {
-              if (activeTool !== 'pan' || e.pointerType === 'touch') return;
-              const vp = scrollViewportRef.current;
-              if (!vp) return;
-              mousePanRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                startScrollLeft: vp.scrollLeft,
-                startScrollTop: vp.scrollTop,
-              };
-            }}
-            onPointerMove={(e) => {
-              const pan = mousePanRef.current;
-              const vp = scrollViewportRef.current;
-              if (!pan?.active || !vp) return;
-              vp.scrollLeft = pan.startScrollLeft - (e.clientX - pan.startX);
-              vp.scrollTop = pan.startScrollTop - (e.clientY - pan.startY);
-            }}
-            onPointerUp={() => {
-              mousePanRef.current = null;
-            }}
-            onPointerCancel={() => {
-              mousePanRef.current = null;
-            }}
-            style={{ touchAction: 'pan-x pan-y' }}
+            onPointerDown={handleViewportPointerDown}
+            onPointerMove={handleViewportPointerMove}
+            onPointerUp={handleViewportPointerEnd}
+            onPointerCancel={handleViewportPointerEnd}
+            style={{ touchAction: 'none' }}
             className="flex-1 min-w-0 min-h-0 overflow-auto overscroll-contain rounded-2xl pr-1 pb-12"
           >
-            {/* Continuous Vertically Scrollable 1:1 PDF Pages 1..8 + Separate Sheet */}
+            {/* Dedicated GPU Transform Layer (zero DOM reflow / canvas reallocation during active pinch or wheel) */}
             <div
-              data-testid="pdf-continuous-stream"
-              style={{
-                width: `${zoomPercent}%`,
-                minWidth: zoomPercent > 100 ? `${zoomPercent}%` : '100%',
-              }}
-              className={`space-y-6 sm:space-y-8 ${
-                zoomPercent <= 100
-                  ? isFullscreen
-                    ? 'max-w-5xl mx-auto'
-                    : 'max-w-4xl mx-auto'
-                  : ''
-              }`}
+              ref={zoomLayerRef}
+              data-testid="pdf-zoom-layer"
+              style={{ transformOrigin: '0 0' }}
+              className="min-w-full w-fit"
             >
-              {worksheet.pages.map((page) => (
-                <ContinuousWorksheetPage
-                  key={page.pageNumber}
-                  testId={test.id}
-                  pageKey={page.pageNumber}
-                  pageNumber={page.pageNumber}
-                  pageLabel={`Seite ${page.pageNumber} / ${worksheet.pages.length} · ${page.title}`}
-                  backgroundImageUrl={page.imageUrl}
-                  backgroundAlt={page.title}
-                  aspectRatio={page.aspectRatio}
-                  activeTool={activeTool}
-                  penColor={penColor}
-                  highlighterColor={highlighterColor}
-                  penWidthRatio={penWidthRatio}
-                  stylusOnlyMode={stylusOnlyMode}
-                  zoomPercent={zoomPercent}
-                  showSolutions={showSolutions}
-                  undoSignal={undoSignal}
-                  onPageInteract={setLastInteractedKey}
-                  registerPageRef={registerPageRef}
-                />
-              ))}
-
-              {/* Continuous Zusatzblatt (Separate Sheet of Paper for Bar Chart 3) at the end of scroll */}
+              {/* Continuous Vertically Scrollable 1:1 PDF Pages 1..8 + Separate Sheet */}
               <div
-                id="worksheet-extra-sheet"
-                className="pt-2 border-t-2 border-dashed border-slate-300 space-y-3"
+                ref={streamRef}
+                data-testid="pdf-continuous-stream"
+                style={{
+                  width: `${streamWidthPx}px`,
+                }}
+                className="space-y-6 sm:space-y-8 mx-auto"
               >
-                <ContinuousWorksheetPage
-                  testId={test.id}
-                  pageKey="extra-sheet"
-                  pageLabel="Zusatzblatt · Bar Chart 3 (Separate Sheet of Paper)"
-                  aspectRatio={1.25}
-                  linedPaper
-                  promptBanner={`Task: ${worksheet.separateSheetPrompt} (TIP: ${worksheet.separateSheetTip})`}
-                  activeTool={activeTool}
-                  penColor={penColor}
-                  highlighterColor={highlighterColor}
-                  penWidthRatio={penWidthRatio}
-                  stylusOnlyMode={stylusOnlyMode}
-                  zoomPercent={zoomPercent}
-                  showSolutions={false}
-                  undoSignal={undoSignal}
-                  onPageInteract={setLastInteractedKey}
-                />
+                {worksheet.pages.map((page) => (
+                  <ContinuousWorksheetPage
+                    key={page.pageNumber}
+                    testId={test.id}
+                    pageKey={page.pageNumber}
+                    pageNumber={page.pageNumber}
+                    pageLabel={`Seite ${page.pageNumber} / ${worksheet.pages.length} · ${page.title}`}
+                    backgroundImageUrl={page.imageUrl}
+                    backgroundAlt={page.title}
+                    aspectRatio={page.aspectRatio}
+                    activeTool={activeTool}
+                    penColor={penColor}
+                    highlighterColor={highlighterColor}
+                    penWidthRatio={penWidthRatio}
+                    stylusOnlyMode={stylusOnlyMode}
+                    zoomPercent={zoomPercent}
+                    showSolutions={showSolutions}
+                    undoSignal={undoSignal}
+                    stylusSessionRef={stylusSessionRef}
+                    onPageInteract={setLastInteractedKey}
+                    registerPageRef={registerPageRef}
+                  />
+                ))}
 
-                {showSolutions && (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs sm:text-sm text-emerald-950 whitespace-pre-line leading-relaxed">
-                    <strong className="block mb-1 text-emerald-900">
-                      Ausführliche Musterlösung · Zusatzblatt (Bar Chart 3 komplettes Beispiel):
-                    </strong>
-                    {worksheet.separateSheetSampleAnswer}
-                  </div>
-                )}
+                {/* Continuous Zusatzblatt (Separate Sheet of Paper for Bar Chart 3) at the end of scroll */}
+                <div
+                  id="worksheet-extra-sheet"
+                  className="pt-2 border-t-2 border-dashed border-slate-300 space-y-3"
+                >
+                  <ContinuousWorksheetPage
+                    testId={test.id}
+                    pageKey="extra-sheet"
+                    pageLabel="Zusatzblatt · Bar Chart 3 (Separate Sheet of Paper)"
+                    aspectRatio={1.25}
+                    linedPaper
+                    promptBanner={`Task: ${worksheet.separateSheetPrompt} (TIP: ${worksheet.separateSheetTip})`}
+                    activeTool={activeTool}
+                    penColor={penColor}
+                    highlighterColor={highlighterColor}
+                    penWidthRatio={penWidthRatio}
+                    stylusOnlyMode={stylusOnlyMode}
+                    zoomPercent={zoomPercent}
+                    showSolutions={false}
+                    undoSignal={undoSignal}
+                    stylusSessionRef={stylusSessionRef}
+                    onPageInteract={setLastInteractedKey}
+                  />
+
+                  {showSolutions && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs sm:text-sm text-emerald-950 whitespace-pre-line leading-relaxed">
+                      <strong className="block mb-1 text-emerald-900">
+                        Ausführliche Musterlösung · Zusatzblatt (Bar Chart 3 komplettes Beispiel):
+                      </strong>
+                      {worksheet.separateSheetSampleAnswer}
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-center text-slate-500 pt-2">
+                  {worksheet.sourceCredit}
+                </p>
               </div>
-
-              <p className="text-[11px] text-center text-slate-500 pt-2">
-                {worksheet.sourceCredit}
-              </p>
             </div>
           </div>
 
@@ -1377,10 +2019,12 @@ export function WorksheetAnnotatorModule({
                 type="button"
                 title="Zoom auf 100% zurücksetzen"
                 aria-label="Zoom zurücksetzen"
-                onClick={() => setZoomPercent(MIN_WORKSHEET_ZOOM)}
+                onClick={() => applyButtonZoom(MIN_WORKSHEET_ZOOM)}
                 className="text-[10px] font-mono font-bold text-slate-600 tabular-nums hover:text-[#0d9488] cursor-pointer"
               >
-                {zoomPercent}%
+                <span ref={zoomReadoutRef} data-testid="zoom-readout">
+                  {zoomPercent}%
+                </span>
               </button>
               <button
                 type="button"

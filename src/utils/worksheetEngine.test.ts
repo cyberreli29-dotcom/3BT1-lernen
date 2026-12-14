@@ -5,6 +5,10 @@ import path from 'node:path';
 import {
   calculatePinchZoomPercent,
   clampZoomPercent,
+  classifyWorksheetPointer,
+  computeCanvasBackingSize,
+  computeCommittedScrollOffsets,
+  computePinchTransform,
   computeStrokeWidthPx,
   doesEraserHitStroke,
   getTouchDistance,
@@ -31,7 +35,63 @@ describe('worksheetEngine (Stylus, Touch & Mobile Answer Logic)', () => {
     assert.equal(shouldAcceptPointerStroke('touch', false), true);
   });
 
-  it('computes 2-finger pinch zoom and clamps within [100..260]', () => {
+  it('classifies pen, stylus touchType, palm rejection, and finger pan reliably', () => {
+    // Pen always draws unless hand tool is active
+    assert.equal(
+      classifyWorksheetPointer({
+        pointerType: 'pen',
+        stylusOnlyMode: true,
+        isPenActiveOrRecent: false,
+        activeTool: 'pen',
+      }),
+      'draw'
+    );
+    // Safari touchType='stylus' is treated as pen even if pointerType fallback says touch
+    assert.equal(
+      classifyWorksheetPointer({
+        pointerType: 'touch',
+        touchType: 'stylus',
+        stylusOnlyMode: true,
+        isPenActiveOrRecent: false,
+        activeTool: 'pen',
+      }),
+      'draw'
+    );
+    // Finger pans/zooms in default Stift mode
+    assert.equal(
+      classifyWorksheetPointer({
+        pointerType: 'touch',
+        touchType: 'direct',
+        stylusOnlyMode: true,
+        isPenActiveOrRecent: false,
+        activeTool: 'pen',
+      }),
+      'pan_or_zoom'
+    );
+    // Resting palm while stylus is active/hovering is strictly ignored (neither draws nor scrolls)
+    assert.equal(
+      classifyWorksheetPointer({
+        pointerType: 'touch',
+        touchType: 'direct',
+        stylusOnlyMode: false,
+        isPenActiveOrRecent: true,
+        activeTool: 'pen',
+      }),
+      'ignore'
+    );
+    // Hand tool turns even pen/mouse into pan
+    assert.equal(
+      classifyWorksheetPointer({
+        pointerType: 'pen',
+        stylusOnlyMode: true,
+        isPenActiveOrRecent: false,
+        activeTool: 'pan',
+      }),
+      'pan_or_zoom'
+    );
+  });
+
+  it('computes 2-finger pinch zoom, GPU transforms, and zero-jump scroll offsets', () => {
     assert.equal(clampZoomPercent(50), 100);
     assert.equal(clampZoomPercent(340), 260);
     assert.equal(getTouchDistance({ x: 0, y: 0 }, { x: 30, y: 40 }), 50);
@@ -39,6 +99,46 @@ describe('worksheetEngine (Stylus, Touch & Mobile Answer Logic)', () => {
     assert.equal(calculatePinchZoomPercent(100, 150, 100), 150);
     assert.equal(calculatePinchZoomPercent(100, 300, 120), 260);
     assert.equal(calculatePinchZoomPercent(100, 40, 120), 100);
+
+    const tf = computePinchTransform({
+      startDist: 100,
+      currentDist: 200,
+      startZoomPercent: 100,
+      committedZoomPercent: 100,
+      anchorContentX: 400,
+      anchorContentY: 300,
+      scrollLeft0: 0,
+      scrollTop0: 100,
+      currentMidX: 400,
+      currentMidY: 200,
+    });
+    assert.equal(tf.targetZoomPercent, 200);
+    assert.equal(tf.relScale, 2);
+    assert.equal(tf.tx, -400);
+    assert.equal(tf.ty, -300);
+
+    const committed = computeCommittedScrollOffsets({
+      anchorContentX: 400,
+      anchorContentY: 300,
+      committedZoomPercent: 100,
+      targetZoomPercent: 200,
+      currentMidX: 400,
+      currentMidY: 200,
+    });
+    assert.deepEqual(committed, { scrollLeft: 400, scrollTop: 400 });
+  });
+
+  it('caps canvas backing bitmap size to prevent memory & resize lag when zoomed', () => {
+    const normal = computeCanvasBackingSize(800, 1130, 2, 1650);
+    assert.equal(normal.width, 1600);
+    assert.equal(normal.height, 2260);
+
+    const zoomed = computeCanvasBackingSize(1800, 2542, 2, 1650);
+    assert.equal(zoomed.width, 1650);
+    assert.equal(zoomed.height, Math.round((1650 / 1800) * 2542));
+
+    const zoomedHiDpr = computeCanvasBackingSize(1200, 1695, 2.5, 1650);
+    assert.equal(zoomedHiDpr.width, 1650);
   });
 
   it('clamps normalized coordinates to [0..1] across zoom viewports', () => {

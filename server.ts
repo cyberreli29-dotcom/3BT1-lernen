@@ -21,13 +21,30 @@ import {
   resolveContainedPath,
   validateChunkInitRequest,
 } from './server/audioUploadPolicy.ts';
+import {
+  type AdminMaterialItem,
+  type AllowedMaterialExtension,
+  type MaterialCategory,
+  type MaterialVisibility,
+  buildSafeStoredMaterialName,
+  filterMaterialsForRole,
+  isValidMaterialId,
+  isValidMaterialSignature,
+  normalizeMaterialVisibility,
+  normalizeOptionalUnitId,
+  sanitizeMaterialUrl,
+  validateMaterialChunkInitRequest,
+} from './server/adminMediaPolicy.ts';
 
 const execFileAsync = promisify(execFile);
 
 const ROOT_DIR = process.cwd();
 const AUDIO_DIR = path.resolve(ROOT_DIR, 'public', 'assets', 'audio');
+const MATERIALS_DIR = path.resolve(ROOT_DIR, 'public', 'assets', 'materials');
+const MATERIALS_MANIFEST_PATH = path.resolve(MATERIALS_DIR, 'materials.manifest.json');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const UPLOAD_TMP_ROOT = path.resolve(os.tmpdir(), '3bt1-audio-uploads');
+const MATERIAL_TMP_ROOT = path.resolve(os.tmpdir(), '3bt1-material-uploads');
 const BOOTSTRAPPED_ADMIN_EMAIL = 'cyber.reli29@gmail.com';
 const STALE_UPLOAD_MS = 30 * 60 * 1000;
 
@@ -54,6 +71,24 @@ interface PendingUploadMeta {
   ownerEmail: string;
   fileName: string;
   ext: string;
+  mimeType: string;
+  fileSize: number;
+  totalChunks: number;
+  createdAtMs: number;
+}
+
+interface PendingMaterialUploadMeta {
+  uploadId: string;
+  materialId: string;
+  ownerUid: string;
+  ownerEmail: string;
+  title: string;
+  description: string;
+  unitId: string | null;
+  visibility: MaterialVisibility;
+  fileName: string;
+  ext: AllowedMaterialExtension;
+  category: MaterialCategory;
   mimeType: string;
   fileSize: number;
   totalChunks: number;
@@ -220,6 +255,70 @@ async function readUnitAudioMeta(unitId: string): Promise<ServerAudioMeta | null
   }
 }
 
+async function readAllUnitAudioMeta(): Promise<Record<string, ServerAudioMeta>> {
+  await fsp.mkdir(AUDIO_DIR, { recursive: true });
+  const entries = await fsp.readdir(AUDIO_DIR, { withFileTypes: true }).catch(() => []);
+  const result: Record<string, ServerAudioMeta> = {};
+  await Promise.all(
+    entries
+      .filter((e) => e.isFile() && e.name.endsWith('.meta.json'))
+      .map(async (entry) => {
+        const unitId = entry.name.slice(0, -'.meta.json'.length);
+        const meta = await readUnitAudioMeta(unitId);
+        if (meta) {
+          result[unitId] = meta;
+        }
+      })
+  );
+  return result;
+}
+
+async function cleanupMaterialTmpDirs(): Promise<void> {
+  try {
+    await fsp.mkdir(MATERIAL_TMP_ROOT, { recursive: true });
+    const entries = await fsp.readdir(MATERIAL_TMP_ROOT, { withFileTypes: true });
+    const now = Date.now();
+    await Promise.all(
+      entries
+        .filter((e) => e.isDirectory())
+        .map(async (entry) => {
+          const dirPath = resolveContainedPath(MATERIAL_TMP_ROOT, entry.name);
+          if (!dirPath) return;
+          try {
+            const st = await fsp.stat(dirPath);
+            if (now - st.mtimeMs > STALE_UPLOAD_MS) {
+              await fsp.rm(dirPath, { recursive: true, force: true });
+            }
+          } catch {
+            // ignore concurrent cleanup
+          }
+        })
+    );
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
+async function readMaterialManifest(): Promise<AdminMaterialItem[]> {
+  await fsp.mkdir(MATERIALS_DIR, { recursive: true });
+  try {
+    const raw = await fsp.readFile(MATERIALS_MANIFEST_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AdminMaterialItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeMaterialManifest(items: AdminMaterialItem[]): Promise<void> {
+  await fsp.mkdir(MATERIALS_DIR, { recursive: true });
+  await fsp.writeFile(
+    MATERIALS_MANIFEST_PATH,
+    JSON.stringify(items, null, 2),
+    'utf8'
+  );
+}
+
 function sendAuthOrServerError(res: Response, error: unknown, fallbackMessage: string): void {
   const statusCode =
     typeof error === 'object' &&
@@ -235,11 +334,34 @@ function sendAuthOrServerError(res: Response, error: unknown, fallbackMessage: s
 
 async function startServer(): Promise<void> {
   await fsp.mkdir(AUDIO_DIR, { recursive: true });
+  await fsp.mkdir(MATERIALS_DIR, { recursive: true });
   await fsp.mkdir(UPLOAD_TMP_ROOT, { recursive: true });
+  await fsp.mkdir(MATERIAL_TMP_ROOT, { recursive: true });
 
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Serve uploaded material files safely (manifest JSON itself is never exposed directly)
+  app.use('/assets/materials', (req: Request, res: Response, next) => {
+    const base = path.posix.basename(req.path || '');
+    if (base === 'materials.manifest.json') {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
+  app.use(
+    '/assets/materials',
+    express.static(MATERIALS_DIR, {
+      acceptRanges: true,
+      maxAge: 0,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    })
+  );
 
   // Serve uploaded unit audio directly with HTTP Range support for all users
   app.use(
@@ -254,7 +376,13 @@ async function startServer(): Promise<void> {
     })
   );
 
-  // Public read endpoint so all students receive the active server-hosted audio for a unit
+  // Public read endpoints for unit audio
+  app.get('/api/audio', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const items = await readAllUnitAudioMeta();
+    res.json({ items });
+  });
+
   app.get('/api/audio/:unitId', async (req: Request, res: Response) => {
     const { unitId } = req.params;
     if (!isValidUnitId(unitId)) {
@@ -523,6 +651,414 @@ async function startServer(): Promise<void> {
       res.json({ ok: true });
     } catch (error) {
       sendAuthOrServerError(res, error, 'Audiodatei konnte nicht gelöscht werden.');
+    }
+  });
+
+  // Public list of Admin materials marked 'public' so students can open/play/download shared resources
+  app.get('/api/materials', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const all = await readMaterialManifest();
+    res.json({ items: filterMaterialsForRole(all, false) });
+  });
+
+  // Admin full list (includes admin_only material drops & notes)
+  app.get('/api/admin/materials', async (req: Request, res: Response) => {
+    try {
+      await verifyAdminRequest(req);
+      res.setHeader('Cache-Control', 'no-store');
+      const all = await readMaterialManifest();
+      res.json({ items: filterMaterialsForRole(all, true) });
+    } catch (error) {
+      sendAuthOrServerError(res, error, 'Materialien konnten nicht geladen werden.');
+    }
+  });
+
+  // Admin note / link drop
+  app.post(
+    '/api/admin/materials/note',
+    express.json({ limit: '32kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const admin = await verifyAdminRequest(req);
+        const title =
+          typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+        const description =
+          typeof req.body?.description === 'string'
+            ? req.body.description.trim().slice(0, 600)
+            : '';
+        const externalUrl = sanitizeMaterialUrl(req.body?.externalUrl);
+        const unitId = normalizeOptionalUnitId(req.body?.unitId);
+        const visibility = normalizeMaterialVisibility(req.body?.visibility);
+
+        if (!title) {
+          res.status(400).json({ error: 'Bitte gib einen Titel für das Material ein.' });
+          return;
+        }
+        if (!description && !externalUrl) {
+          res.status(400).json({
+            error: 'Bitte füge einen Link oder eine Beschreibung/Notiz hinzu.',
+          });
+          return;
+        }
+
+        const item: AdminMaterialItem = {
+          id: `mat_${crypto.randomBytes(8).toString('hex')}`,
+          kind: 'note',
+          category: 'note',
+          title,
+          description,
+          unitId,
+          visibility,
+          fileName: null,
+          storedFileName: null,
+          url: null,
+          externalUrl,
+          mimeType: 'text/plain',
+          fileSize: 0,
+          createdAtIso: new Date().toISOString(),
+          createdByEmail: admin.email,
+        };
+
+        const items = await readMaterialManifest();
+        items.unshift(item);
+        await writeMaterialManifest(items);
+        res.status(201).json({ item });
+      } catch (error) {
+        sendAuthOrServerError(res, error, 'Notiz konnte nicht gespeichert werden.');
+      }
+    }
+  );
+
+  // Admin chunked material file upload (MP3, PDF, PPTX, DOCX, Images, Video)
+  app.post(
+    '/api/admin/materials/upload/init',
+    express.json({ limit: '32kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const admin = await verifyAdminRequest(req);
+        const validation = validateMaterialChunkInitRequest({
+          title: req.body?.title,
+          description: req.body?.description,
+          unitId: req.body?.unitId,
+          visibility: req.body?.visibility,
+          fileName: req.body?.fileName,
+          mimeType: req.body?.mimeType,
+          fileSize: req.body?.fileSize,
+          totalChunks: req.body?.totalChunks,
+        });
+
+        if (!validation.ok) {
+          res.status(400).json({ error: validation.error });
+          return;
+        }
+
+        await cleanupMaterialTmpDirs();
+
+        const uploadId = crypto.randomUUID();
+        const materialId = `mat_${crypto.randomBytes(8).toString('hex')}`;
+        const uploadDir = resolveContainedPath(MATERIAL_TMP_ROOT, uploadId);
+        if (!uploadDir) {
+          res.status(500).json({ error: 'Upload-Verzeichnis ungültig.' });
+          return;
+        }
+
+        await fsp.mkdir(uploadDir, { recursive: true });
+        const meta: PendingMaterialUploadMeta = {
+          uploadId,
+          materialId,
+          ownerUid: admin.uid,
+          ownerEmail: admin.email,
+          title: validation.title,
+          description: validation.description,
+          unitId: validation.unitId,
+          visibility: validation.visibility,
+          fileName: validation.fileName,
+          ext: validation.ext,
+          category: validation.category,
+          mimeType: validation.mimeType,
+          fileSize: validation.fileSize,
+          totalChunks: validation.totalChunks,
+          createdAtMs: Date.now(),
+        };
+
+        const metaFile = resolveContainedPath(uploadDir, 'meta.json');
+        if (!metaFile) {
+          res.status(500).json({ error: 'Metadaten-Pfad ungültig.' });
+          return;
+        }
+        await fsp.writeFile(metaFile, JSON.stringify(meta), 'utf8');
+        res.status(201).json({ uploadId, materialId });
+      } catch (error) {
+        sendAuthOrServerError(res, error, 'Material-Upload konnte nicht gestartet werden.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/materials/upload/chunk',
+    express.raw({
+      type: ['application/octet-stream'],
+      limit: MAX_CHUNK_BYTES,
+    }),
+    async (req: Request, res: Response) => {
+      try {
+        const admin = await verifyAdminRequest(req);
+        const uploadId = req.query.uploadId;
+        const chunkIndex = Number(req.query.index);
+
+        if (!isValidUploadId(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+          res.status(400).json({ error: 'Ungültige Upload-Parameter.' });
+          return;
+        }
+
+        const uploadDir = resolveContainedPath(MATERIAL_TMP_ROOT, uploadId);
+        const metaFile = uploadDir ? resolveContainedPath(uploadDir, 'meta.json') : null;
+        if (!uploadDir || !metaFile) {
+          res.status(400).json({ error: 'Ungültige Upload-ID.' });
+          return;
+        }
+
+        let meta: PendingMaterialUploadMeta;
+        try {
+          meta = JSON.parse(await fsp.readFile(metaFile, 'utf8')) as PendingMaterialUploadMeta;
+        } catch {
+          res.status(404).json({ error: 'Upload-Sitzung abgelaufen oder nicht gefunden.' });
+          return;
+        }
+
+        if (meta.ownerUid !== admin.uid) {
+          res.status(403).json({ error: 'Upload gehört zu einem anderen Benutzer.' });
+          return;
+        }
+
+        if (chunkIndex >= meta.totalChunks) {
+          res.status(400).json({ error: 'Chunk-Index ungültig.' });
+          return;
+        }
+
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: 'Leeres Upload-Segment empfangen.' });
+          return;
+        }
+
+        const chunkPath = resolveContainedPath(uploadDir, `chunk_${chunkIndex}.bin`);
+        if (!chunkPath) {
+          res.status(400).json({ error: 'Ungültiger Chunk-Dateipfad.' });
+          return;
+        }
+
+        await fsp.writeFile(chunkPath, req.body);
+        res.json({ ok: true, chunkIndex, bytes: req.body.length });
+      } catch (error) {
+        sendAuthOrServerError(res, error, 'Upload-Segment fehlgeschlagen.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/materials/upload/complete',
+    express.json({ limit: '16kb' }),
+    async (req: Request, res: Response) => {
+      let uploadDirToClean: string | null = null;
+      try {
+        const admin = await verifyAdminRequest(req);
+        const uploadId = req.body?.uploadId;
+        if (!isValidUploadId(uploadId)) {
+          res.status(400).json({ error: 'Ungültige Upload-ID.' });
+          return;
+        }
+
+        const uploadDir = resolveContainedPath(MATERIAL_TMP_ROOT, uploadId);
+        const metaFile = uploadDir ? resolveContainedPath(uploadDir, 'meta.json') : null;
+        if (!uploadDir || !metaFile) {
+          res.status(400).json({ error: 'Ungültiges Upload-Verzeichnis.' });
+          return;
+        }
+        uploadDirToClean = uploadDir;
+
+        let meta: PendingMaterialUploadMeta;
+        try {
+          meta = JSON.parse(await fsp.readFile(metaFile, 'utf8')) as PendingMaterialUploadMeta;
+        } catch {
+          res.status(404).json({ error: 'Upload-Sitzung nicht gefunden.' });
+          return;
+        }
+
+        if (meta.ownerUid !== admin.uid) {
+          res.status(403).json({ error: 'Upload gehört zu einem anderen Benutzer.' });
+          return;
+        }
+
+        const assembledTmpPath = resolveContainedPath(uploadDir, `assembled${meta.ext}`);
+        if (!assembledTmpPath) {
+          res.status(400).json({ error: 'Ungültiger Zielpfad.' });
+          return;
+        }
+
+        let totalWritten = 0;
+        let headerSample = Buffer.alloc(0);
+        const writeHandle = await fsp.open(assembledTmpPath, 'w');
+        try {
+          for (let i = 0; i < meta.totalChunks; i += 1) {
+            const chunkPath = resolveContainedPath(uploadDir, `chunk_${i}.bin`);
+            if (!chunkPath) {
+              throw Object.assign(new Error('Ungültiger Chunk-Pfad.'), { statusCode: 400 });
+            }
+            const chunkBuf = await fsp.readFile(chunkPath).catch(() => null);
+            if (!chunkBuf || chunkBuf.length === 0) {
+              throw Object.assign(new Error(`Upload-Segment ${i + 1} fehlt.`), {
+                statusCode: 400,
+              });
+            }
+            if (i === 0) {
+              headerSample = chunkBuf.subarray(0, 64);
+            }
+            totalWritten += chunkBuf.length;
+            if (totalWritten > MAX_AUDIO_SIZE_BYTES) {
+              throw Object.assign(new Error('Maximale Dateigröße von 150 MB überschritten.'), {
+                statusCode: 400,
+              });
+            }
+            await writeHandle.write(chunkBuf);
+          }
+        } finally {
+          await writeHandle.close();
+        }
+
+        if (totalWritten !== meta.fileSize) {
+          res.status(400).json({
+            error: `Dateigröße stimmt nicht überein (${totalWritten} statt ${meta.fileSize} Bytes).`,
+          });
+          return;
+        }
+
+        if (!isValidMaterialSignature(meta.ext, headerSample)) {
+          res.status(400).json({
+            error:
+              'Die Datei entspricht nicht dem erwarteten Dateiformat und wurde aus Sicherheitsgründen abgewiesen.',
+          });
+          return;
+        }
+
+        const storedFileName = buildSafeStoredMaterialName(meta.materialId, meta.ext);
+        const finalPath = storedFileName
+          ? resolveContainedPath(MATERIALS_DIR, storedFileName)
+          : null;
+        if (!storedFileName || !finalPath) {
+          res.status(500).json({ error: 'Zielpfad konnte nicht aufgelöst werden.' });
+          return;
+        }
+
+        try {
+          await fsp.rename(assembledTmpPath, finalPath);
+        } catch {
+          await fsp.copyFile(assembledTmpPath, finalPath);
+        }
+
+        const item: AdminMaterialItem = {
+          id: meta.materialId,
+          kind: 'file',
+          category: meta.category,
+          title: meta.title,
+          description: meta.description,
+          unitId: meta.unitId,
+          visibility: meta.visibility,
+          fileName: meta.fileName,
+          storedFileName,
+          url: `/assets/materials/${storedFileName}`,
+          externalUrl: null,
+          mimeType: meta.mimeType,
+          fileSize: totalWritten,
+          createdAtIso: new Date().toISOString(),
+          createdByEmail: meta.ownerEmail,
+        };
+
+        const items = await readMaterialManifest();
+        items.unshift(item);
+        await writeMaterialManifest(items);
+        res.status(201).json({ item });
+      } catch (error) {
+        sendAuthOrServerError(res, error, 'Material-Upload konnte nicht finalisiert werden.');
+      } finally {
+        if (uploadDirToClean) {
+          await fsp.rm(uploadDirToClean, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    }
+  );
+
+  // Toggle visibility ('public' vs 'admin_only') or update title/description
+  app.patch(
+    '/api/admin/materials/:id',
+    express.json({ limit: '16kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        await verifyAdminRequest(req);
+        const { id } = req.params;
+        if (!isValidMaterialId(id)) {
+          res.status(400).json({ error: 'Ungültige Material-ID.' });
+          return;
+        }
+        const items = await readMaterialManifest();
+        const idx = items.findIndex((i) => i.id === id);
+        if (idx === -1) {
+          res.status(404).json({ error: 'Material nicht gefunden.' });
+          return;
+        }
+
+        const current = items[idx];
+        const next: AdminMaterialItem = {
+          ...current,
+          visibility:
+            req.body?.visibility !== undefined
+              ? normalizeMaterialVisibility(req.body.visibility)
+              : current.visibility,
+          title:
+            typeof req.body?.title === 'string' && req.body.title.trim()
+              ? req.body.title.trim().slice(0, 120)
+              : current.title,
+          description:
+            typeof req.body?.description === 'string'
+              ? req.body.description.trim().slice(0, 600)
+              : current.description,
+        };
+        items[idx] = next;
+        await writeMaterialManifest(items);
+        res.json({ item: next });
+      } catch (error) {
+        sendAuthOrServerError(res, error, 'Material konnte nicht aktualisiert werden.');
+      }
+    }
+  );
+
+  app.delete('/api/admin/materials/:id', async (req: Request, res: Response) => {
+    try {
+      await verifyAdminRequest(req);
+      const { id } = req.params;
+      if (!isValidMaterialId(id)) {
+        res.status(400).json({ error: 'Ungültige Material-ID.' });
+        return;
+      }
+
+      const items = await readMaterialManifest();
+      const target = items.find((i) => i.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Material nicht gefunden.' });
+        return;
+      }
+
+      if (target.storedFileName) {
+        const filePath = resolveContainedPath(MATERIALS_DIR, target.storedFileName);
+        if (filePath) {
+          await fsp.unlink(filePath).catch(() => {});
+        }
+      }
+
+      const remaining = items.filter((i) => i.id !== id);
+      await writeMaterialManifest(remaining);
+      res.json({ ok: true });
+    } catch (error) {
+      sendAuthOrServerError(res, error, 'Material konnte nicht gelöscht werden.');
     }
   });
 

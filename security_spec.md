@@ -2,7 +2,7 @@
 
 ## 1. Data Invariants
 1. **Verified Authentication Gate**: No user may read or write application data unless signed in with a verified email (`request.auth != null && request.auth.token.email_verified == true`).
-2. **PII Isolation**: User email addresses are stored exclusively in `/userPrivate/{userId}`, readable only by the owner (`request.auth.uid == userId`) or an Admin. `/publicProfiles/{userId}` contains zero PII.
+2. **PII Isolation**: User email addresses and private preferences (`dashboardTourSeen` boolean flag) are stored exclusively in `/userPrivate/{userId}`, readable only by the owner (`request.auth.uid == userId`) or an Admin. `/publicProfiles/{userId}` contains zero PII.
 3. **Self-Assigned Privilege Prevention**: Users cannot assign themselves glowing titles (`titleText != ""`, `titleGlow != ""`) on profile creation or update them later—only an Admin can assign titles or modify `/admins/{userId}`.
 4. **Immutable Ownership & Timestamps**: `uid`, `authorUid`, `senderUid`, and `createdAt` cannot change after creation; `createdAt` and `updatedAt` must equal `request.time`.
 5. **Terminal State Locking on Donations**: Once a donation reaches `status == 'done'`, non-admins cannot update it.

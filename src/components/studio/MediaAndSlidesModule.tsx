@@ -2,20 +2,32 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Film,
   Headphones,
+  Loader2,
   Lock,
   Maximize2,
   Pause,
   Play,
   Presentation,
+  Trash2,
+  Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import type { AudioChapter, SlideItem } from '../../types';
+import {
+  deleteUnitAudio,
+  loadUnitAudio,
+  saveUnitAudio,
+  type StoredAdminAudio,
+} from '../../utils/adminAudioStore';
 
 interface MediaAndSlidesModuleProps {
+  unitId: string;
+  isAdmin?: boolean;
   audioUrl: string;
   audioTitle: string;
   audioDurationLabel: string;
@@ -24,6 +36,8 @@ interface MediaAndSlidesModuleProps {
   videoUrl?: string;
   videoTitle?: string;
   videoNote: string;
+  mediaExternalUrl?: string;
+  mediaExternalLabel?: string;
 }
 
 function formatTime(sec: number): string {
@@ -34,6 +48,8 @@ function formatTime(sec: number): string {
 }
 
 export function MediaAndSlidesModule({
+  unitId,
+  isAdmin = false,
   audioUrl: initialAudioUrl,
   audioTitle,
   audioDurationLabel,
@@ -42,6 +58,8 @@ export function MediaAndSlidesModule({
   videoUrl: initialVideoUrl,
   videoTitle,
   videoNote,
+  mediaExternalUrl,
+  mediaExternalLabel,
 }: MediaAndSlidesModuleProps) {
   const [mediaMode, setMediaMode] = useState<'synced' | 'audio' | 'video'>('synced');
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -59,7 +77,27 @@ export function MediaAndSlidesModule({
   const [zoomedSlideIdx, setZoomedSlideIdx] = useState<number | null>(null);
   const [miniPlayerDismissed, setMiniPlayerDismissed] = useState(false);
 
-  const effectiveAudioUrl = initialAudioUrl || '';
+  const [customAudio, setCustomAudio] = useState<StoredAdminAudio | null>(null);
+  const [audioUploading, setAudioUploading] = useState(false);
+  const [audioUploadPct, setAudioUploadPct] = useState(0);
+  const [audioUploadMsg, setAudioUploadMsg] = useState<string | null>(null);
+  const [audioUploadErr, setAudioUploadErr] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setCustomAudio(null);
+    void loadUnitAudio(unitId).then((loaded) => {
+      if (active && loaded) {
+        setCustomAudio(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [unitId]);
+
+  const effectiveAudioUrl = customAudio?.url || initialAudioUrl || '';
   const hasAudioSource = Boolean(effectiveAudioUrl);
   const hasVideoSource = Boolean(initialVideoUrl);
 
@@ -87,7 +125,56 @@ export function MediaAndSlidesModule({
     setManualSlideIdx(null);
     setZoomedSlideIdx(null);
     setMiniPlayerDismissed(false);
-  }, [initialAudioUrl]);
+  }, [effectiveAudioUrl]);
+
+  const handleAdminAudioSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAudioUploading(true);
+    setAudioUploadPct(0);
+    setAudioUploadMsg(null);
+    setAudioUploadErr(null);
+    try {
+      const saved = await saveUnitAudio(unitId, file, (pct) =>
+        setAudioUploadPct(pct)
+      );
+      setCustomAudio(saved);
+      setAudioUploadMsg(
+        saved.storageScope === 'server'
+          ? `„${saved.fileName}“ wurde auf dem Server gespeichert und ist jetzt für alle verfügbar.`
+          : `„${saved.fileName}“ wurde lokal im Browser gespeichert.`
+      );
+    } catch (err) {
+      setAudioUploadErr(
+        err instanceof Error
+          ? err.message
+          : 'Audiodatei konnte nicht hochgeladen werden.'
+      );
+    } finally {
+      setAudioUploading(false);
+    }
+  };
+
+  const handleAdminAudioDelete = async () => {
+    setAudioUploadMsg(null);
+    setAudioUploadErr(null);
+    try {
+      await deleteUnitAudio(unitId);
+      setCustomAudio(null);
+      setAudioUploadMsg(
+        initialAudioUrl
+          ? 'Benutzerdefinierte MP3 entfernt – Standard-Audio wieder aktiv.'
+          : 'Benutzerdefinierte Audiodatei entfernt.'
+      );
+    } catch (err) {
+      setAudioUploadErr(
+        err instanceof Error ? err.message : 'Audiodatei konnte nicht gelöscht werden.'
+      );
+    }
+  };
 
   useEffect(() => {
     if (zoomedSlideIdx === null) return;
@@ -327,7 +414,7 @@ export function MediaAndSlidesModule({
         />
       )}
 
-      {/* Mode Switcher Bar */}
+      {/* Mode Switcher Bar + Optional External NotebookLM Link */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <p className="text-xs font-semibold text-[#0d9488] tracking-wide">
@@ -336,6 +423,17 @@ export function MediaAndSlidesModule({
           <h3 className="font-display text-xl sm:text-2xl font-bold text-[#0b2545] mt-0.5">
             Audio-Podcast, Präsentations-Video &amp; {slides.length} PowerPoint-Folien
           </h3>
+          {mediaExternalUrl && (
+            <a
+              href={mediaExternalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#d8e6df] bg-[#f7faf9] hover:border-[#0d9488] hover:bg-emerald-50/50 text-xs font-semibold text-[#0b2545] transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-[#0d9488] shrink-0" />
+              <span>{mediaExternalLabel || 'In NotebookLM öffnen'}</span>
+            </a>
+          )}
         </div>
 
         <div
@@ -387,6 +485,69 @@ export function MediaAndSlidesModule({
           </button>
         </div>
       </div>
+
+      {/* Inline Admin MP3 Override Bar (only visible to Admins) */}
+      {isAdmin && (
+        <div className="rounded-2xl border border-[#0d9488]/30 bg-emerald-50/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-xs font-bold text-[#0b2545] flex items-center gap-2 flex-wrap">
+              <span>Admin-Audioverwaltung für diese Lerneinheit</span>
+              {customAudio && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-[11px] font-mono text-[#0f766e]">
+                  Aktiv: {customAudio.fileName}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600">
+              Lade hier direkt eine MP3/M4A-Datei hoch — sie wird sofort für alle Schüler in dieser Lerneinheit abspielbar.
+            </p>
+            {audioUploadMsg && (
+              <p className="text-xs font-semibold text-[#0f766e] pt-1">{audioUploadMsg}</p>
+            )}
+            {audioUploadErr && (
+              <p className="text-xs font-semibold text-red-700 pt-1">{audioUploadErr}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="audio/*,.mp3,.m4a,.wav,.ogg"
+              className="hidden"
+              onChange={handleAdminAudioSelected}
+            />
+            <button
+              type="button"
+              disabled={audioUploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl bg-[#0b2545] hover:bg-[#133868] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {audioUploading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span className="tabular-nums">Upload {audioUploadPct}%</span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{customAudio ? 'MP3 ersetzen' : 'MP3 hochladen'}</span>
+                </>
+              )}
+            </button>
+            {customAudio && (
+              <button
+                type="button"
+                disabled={audioUploading}
+                onClick={handleAdminAudioDelete}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-bold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Entfernen</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Mode 1: Synced PowerPoint + Audio Presentation Stage */}
       {mediaMode === 'synced' && activeSlide && (

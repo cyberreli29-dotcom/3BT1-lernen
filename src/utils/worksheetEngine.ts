@@ -1,6 +1,7 @@
 import type { WorksheetStroke, WorksheetStrokePoint } from '../types';
 
 export type PointerInputType = 'pen' | 'touch' | 'mouse' | string;
+export type WorksheetPointerRole = 'draw' | 'pan_or_zoom' | 'ignore';
 
 /**
  * Determines whether a pointer event should draw on the worksheet canvas.
@@ -14,6 +15,35 @@ export function shouldAcceptPointerStroke(
 ): boolean {
   if (!stylusOnlyMode) return true;
   return pointerType === 'pen' || pointerType === 'mouse';
+}
+
+/**
+ * Classifies any incoming pointer/touch event into 'draw', 'pan_or_zoom', or 'ignore' (palm rejection).
+ * Ensures Apple Pencil / S-Pen / stylus ALWAYS writes, while fingers pan & pinch-zoom in Stift mode,
+ * and accidental palm touches while the stylus is active or hovering are cleanly ignored.
+ */
+export function classifyWorksheetPointer(opts: {
+  pointerType: PointerInputType;
+  touchType?: string;
+  stylusOnlyMode: boolean;
+  isPenActiveOrRecent: boolean;
+  activeTool: string;
+}): WorksheetPointerRole {
+  const effectiveType: PointerInputType =
+    opts.touchType === 'stylus' ? 'pen' : opts.pointerType;
+
+  if (effectiveType === 'pen' || effectiveType === 'mouse') {
+    return opts.activeTool === 'pan' ? 'pan_or_zoom' : 'draw';
+  }
+
+  // Finger / palm ('touch')
+  if (opts.isPenActiveOrRecent) {
+    return 'ignore';
+  }
+  if (opts.stylusOnlyMode || opts.activeTool === 'pan') {
+    return 'pan_or_zoom';
+  }
+  return 'draw';
 }
 
 export const MIN_WORKSHEET_ZOOM = 100;
@@ -54,6 +84,77 @@ export function calculatePinchZoomPercent(
   }
   const ratio = Math.max(0.25, currentDistancePx / startDistancePx);
   return clampZoomPercent(startZoomPercent * ratio, minZoom, maxZoom);
+}
+
+/**
+ * Computes GPU-composited translate3d + scale parameters during an active 2-finger pinch gesture
+ * so zooming runs at 60-120fps without React re-renders, DOM reflow, or canvas reallocation.
+ */
+export function computePinchTransform(params: {
+  startDist: number;
+  currentDist: number;
+  startZoomPercent: number;
+  committedZoomPercent: number;
+  anchorContentX: number;
+  anchorContentY: number;
+  scrollLeft0: number;
+  scrollTop0: number;
+  currentMidX: number;
+  currentMidY: number;
+}): {
+  targetZoomPercent: number;
+  relScale: number;
+  tx: number;
+  ty: number;
+} {
+  const targetZoomPercent = calculatePinchZoomPercent(
+    params.startDist,
+    params.currentDist,
+    params.startZoomPercent
+  );
+  const safeCommitted = Math.max(MIN_WORKSHEET_ZOOM, params.committedZoomPercent);
+  const relScale = targetZoomPercent / safeCommitted;
+  const tx = params.scrollLeft0 + params.currentMidX - params.anchorContentX * relScale;
+  const ty = params.scrollTop0 + params.currentMidY - params.anchorContentY * relScale;
+  return { targetZoomPercent, relScale, tx, ty };
+}
+
+/**
+ * Computes the exact scrollLeft / scrollTop needed immediately after committing a zoomed layout
+ * so the focal point beneath the user's fingers never jumps when lifting.
+ */
+export function computeCommittedScrollOffsets(params: {
+  anchorContentX: number;
+  anchorContentY: number;
+  committedZoomPercent: number;
+  targetZoomPercent: number;
+  currentMidX: number;
+  currentMidY: number;
+}): { scrollLeft: number; scrollTop: number } {
+  const ratio = params.targetZoomPercent / Math.max(MIN_WORKSHEET_ZOOM, params.committedZoomPercent);
+  return {
+    scrollLeft: Math.max(0, Math.round(params.anchorContentX * ratio - params.currentMidX)),
+    scrollTop: Math.max(0, Math.round(params.anchorContentY * ratio - params.currentMidY)),
+  };
+}
+
+/**
+ * Caps canvas backing bitmap resolution cleanly so zooming to 260% never triggers
+ * multi-hundred-megabyte canvas reallocations or browser GPU crashes.
+ */
+export function computeCanvasBackingSize(
+  cssWidth: number,
+  cssHeight: number,
+  devicePixelRatio: number,
+  maxWidthPx = 1650
+): { width: number; height: number } {
+  const safeW = Math.max(1, cssWidth);
+  const safeH = Math.max(1, cssHeight);
+  const dpr = Math.min(2, Math.max(1, devicePixelRatio || 1));
+  const rawW = safeW * dpr;
+  const width = Math.round(Math.min(maxWidthPx, Math.max(safeW, rawW)));
+  const height = Math.round((width / safeW) * safeH);
+  return { width: Math.max(1, width), height: Math.max(1, height) };
 }
 
 /**

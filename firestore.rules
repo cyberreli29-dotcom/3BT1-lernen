@@ -151,7 +151,7 @@ service cloud.firestore {
           'uid', 'email', 'lastLoginAt', 'lastActiveAt',
           'loginCount', 'totalSeconds',
           'moderationStatus', 'timeoutUntilMs', 'moderationReason',
-          'createdAt', 'updatedAt'
+          'dashboardTourSeen', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == userId
@@ -163,6 +163,7 @@ service cloud.firestore {
         && (!('moderationStatus' in data) || data.moderationStatus in ['active', 'timeout', 'banned'])
         && (!('timeoutUntilMs' in data) || (data.timeoutUntilMs is int && data.timeoutUntilMs >= 0))
         && (!('moderationReason' in data) || (data.moderationReason is string && data.moderationReason.size() <= 200))
+        && (!('dashboardTourSeen' in data) || data.dashboardTourSeen is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -373,7 +374,7 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'lastLoginAt', 'lastActiveAt',
-              'loginCount', 'totalSeconds', 'updatedAt'
+              'loginCount', 'totalSeconds', 'dashboardTourSeen', 'updatedAt'
             ])
           )
           || (

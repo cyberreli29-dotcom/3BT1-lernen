@@ -11,6 +11,7 @@ import {
 interface TestDetailModalProps {
   test: TestItem | null;
   initialStep?: StudioStepId;
+  isAdmin?: boolean;
   onClose: () => void;
   onLaunchGame?: (unitId: string) => void;
 }
@@ -20,6 +21,7 @@ type DetailTab = 'summary' | 'tasks' | 'mindmap';
 export function TestDetailModal({
   test,
   initialStep,
+  isAdmin = false,
   onClose,
   onLaunchGame,
 }: TestDetailModalProps) {
@@ -48,6 +50,7 @@ export function TestDetailModal({
       <LearningUnitStudio
         test={test}
         initialStep={initialStep}
+        isAdmin={isAdmin}
         onClose={onClose}
         onLaunchGame={onLaunchGame}
       />
